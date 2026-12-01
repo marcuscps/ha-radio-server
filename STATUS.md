@@ -45,7 +45,7 @@ Its configured checks include:
 
 The monitor has no failover, fencing, radio or VM-control actions enabled.
 
-A foreground observation test was previously run. A further test of the latest source version remains outstanding.
+The monitor is deployed as `ha-ha-monitor.service`, running under the dedicated unprivileged `ha-monitor` account. The service is enabled at boot and configured to restart on failure. Its systemd unit applies capability, filesystem, device and privilege restrictions. On 1 December 2026, the service was observed running and all six monitored targets transitioned to HEALTHY. This verifies observation-only monitoring, not failover behaviour.
 
 ## 2. Host status
 
@@ -105,11 +105,9 @@ Central bare repository:
 Remote:
 - `nas`
 
-The initial source and configuration copies have been made.
+The source repository is maintained on the `public-main` branch and published to GitHub. The NAS bare repository is also configured as a remote.
 
-The `.gitignore` file excludes runtime state, lock files, credentials, generated Python files and logs.
-
-The initial repository contents have been checked with `git status`. No initial commit or push has yet been made.
+The `.gitignore` file excludes runtime state, lock files, credentials, generated files and logs. Environment-specific monitor configuration is not committed.
 
 ## 5. Implemented components
 
@@ -132,14 +130,11 @@ The initial repository contents have been checked with `git status`. No initial 
 
 ### Immediate repository work
 
-- [ ] Review copied files against live originals.
-- [ ] Verify executable file modes in Git.
-- [ ] Review `.gitignore` and check for secrets.
-- [ ] Complete installation and recovery documentation.
-- [ ] Validate scripts without running disruptive actions.
-- [ ] Make initial Git commit.
-- [ ] Push initial commit to NAS bare repository.
-- [ ] Verify the pushed commit and remote branch.
+- [x] Establish the published GitHub repository on `public-main`.
+- [x] Review repository contents for accidental publication of private configuration and credentials.
+- [x] Add the observation-only HA monitor systemd service definition and deployment documentation.
+- [ ] Continue reviewing installation and recovery documentation.
+- [ ] Verify executable file modes and validate scripts without running disruptive actions.
 - [ ] Configure persistent NFS automount safely.
 
 ### Radio server
@@ -151,7 +146,7 @@ The initial repository contents have been checked with `git status`. No initial 
 
 ### HA resilience
 
-- [ ] Complete and test the observation-only monitor.
+- [x] Deploy and verify the observation-only monitor service.
 - [ ] Design and review Keepalived election configuration.
 - [ ] Implement guest-level fencing orchestration.
 - [ ] Validate NAS-to-Proxmox fencing in a controlled maintenance window.

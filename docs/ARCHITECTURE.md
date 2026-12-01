@@ -172,6 +172,29 @@ Current configuration includes:
 
 The monitor does not perform failover, fencing, radio ownership changes or VM control.
 
+### Deployment
+
+The monitor runs as the systemd service `ha-ha-monitor.service`.
+
+- Unit source: `systemd/ha-ha/ha-ha-monitor.service`.
+- Live unit: `/etc/systemd/system/ha-ha-monitor.service`.
+- Runtime script: `/opt/ha-ha/monitor.py`.
+- Runtime configuration: `/opt/ha-ha/config.json` (excluded from Git because it contains environment-specific values).
+- Dedicated unprivileged account: `ha-monitor`.
+- The account has read-only access to the monitor script and configuration.
+- The systemd unit applies filesystem, device, capability and privilege restrictions.
+- The service is enabled at boot and configured to restart on failure.
+
+The service was observed running, and all six monitored targets transitioned to HEALTHY during the deployment check on 1 December 2026. This confirms monitoring operation only; it does not validate failover or fencing.
+
+Useful operational commands:
+
+```bash
+sudo systemctl status ha-ha-monitor.service
+sudo systemctl is-enabled ha-ha-monitor.service
+sudo journalctl -u ha-ha-monitor.service -n 50 --no-pager
+```
+
 ## 8. Intended failover design
 
 The intended architecture is:
