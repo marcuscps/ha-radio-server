@@ -58,6 +58,14 @@ The local definitions file and generated output are excluded from Git.
 
 Prefer an outage over split-brain operation.
 
+## Licence
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE).
+
+## Contributing
+
+Contribution guidelines, including configuration sanitisation and safety requirements, are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Git workflow
 
 The working repository is `/opt/radio-server` on the Raspberry Pi.
