@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Render runtime configuration files from a definitions JSON file."""
+
+import argparse
+import ipaddress
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+TEMPLATES = {
+    "templates/ha-ha/config.json": "opt/ha-ha/config.json",
+    "templates/radio-ownership/config.json": "opt/radio-ownership/config.json",
+    "templates/radio-server/ser2net.yaml": "etc/ser2net.yaml",
+    "templates/radio-server/radio-guard.nft": "etc/radio-guard.nft",
+    "templates/radio-server/default-ser2net": "etc/default/ser2net",
+}
+
+EXPECTED_KEYS = {
+    "root": {"network", "addresses", "ports", "devices"},
+    "network": {"interface"},
+    "addresses": {
+        "gateway", "radio_server", "ha_vip", "proxmox",
+        "primary_ha", "nas", "standby_ha"
+    },
+    "ports": {"ha_http", "skyconnect", "zbt1"},
+    "devices": {"skyconnect", "zbt1"},
+}
+
+PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}")
+
+
+def fail(message):
+    raise ValueError(message)
+
+
+def validate(defs):
+    if not isinstance(defs, dict) or set(defs) != EXPECTED_KEYS["root"]:
+        fail("Definitions must contain exactly: network, addresses, ports, devices")
+
+    for section in ("network", "addresses", "ports", "devices"):
+        value = defs[section]
+        if not isinstance(value, dict) or set(value) != EXPECTED_KEYS[section]:
+            fail(f"Invalid keys in definitions section: {section}")
+
+    interface = defs["network"]["interface"]
+    if not isinstance(interface, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,15}", interface):
+        fail("network.interface must be a valid interface name (maximum 15 characters)")
+
+    parsed_addresses = {}
+    for name, value in defs["addresses"].items():
+        if not isinstance(value, str):
+            fail(f"addresses.{name} must be an IPv4 address string")
+        try:
+            parsed_addresses[name] = ipaddress.IPv4Address(value)
+        except ipaddress.AddressValueError:
+            fail(f"addresses.{name} is not a valid IPv4 address: {value}")
+
+    if len(set(parsed_addresses.values())) != len(parsed_addresses):
+        fail("All configured IPv4 addresses must be unique; an address is duplicated")
+
+    for name, value in defs["ports"].items():
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
+            fail(f"ports.{name} must be an integer between 1 and 65535")
+
+    radio_ports = (defs["ports"]["skyconnect"], defs["ports"]["zbt1"])
+    if len(set(radio_ports)) != len(radio_ports):
+        fail("SkyConnect and ZBT-1 TCP ports must be different")
+
+    for name, value in defs["devices"].items():
+        if not isinstance(value, str) or not value.startswith("/"):
+            fail(f"devices.{name} must be an absolute device path")
+        if "REPLACE_WITH_" in value:
+            fail(f"devices.{name} is still an example placeholder")
+        if any(char in value for char in ",\r\n"):
+            fail(f"devices.{name} contains characters unsafe for ser2net configuration")
+    if len(set(defs["devices"].values())) != len(defs["devices"]):
+        fail("The two serial device paths must be different")
+
+
+def values_for(defs):
+    values = {}
+    for section, entries in defs.items():
+        for key, value in entries.items():
+            values[f"{section}.{key}"] = value
+    return values
+
+
+def render(source, values, name):
+    def replace(match):
+        key = match.group(1)
+        if key not in values:
+            fail(f"{name}: unknown placeholder {{{{{key}}}}}")
+        value = values[key]
+        if not isinstance(value, (str, int)):
+            fail(f"{name}: unsupported placeholder value for {key}")
+        return str(value)
+
+    result = PLACEHOLDER.sub(replace, source)
+    if "{{" in result or "}}" in result:
+        fail(f"{name}: unresolved template placeholder")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--defs", type=Path, default=ROOT / "config/DEFS.json",
+        help="Definitions file (default: config/DEFS.json)"
+    )
+    parser.add_argument(
+        "--output", type=Path, default=ROOT / "config/generated",
+        help="Output directory (default: config/generated)"
+    )
+    args = parser.parse_args()
+
+    defs_path = args.defs.resolve()
+    output = args.output.resolve()
+
+    try:
+        if output.exists():
+            fail(f"Output already exists; refusing to overwrite: {output}")
+
+        defs = json.loads(defs_path.read_text())
+        validate(defs)
+        values = values_for(defs)
+
+        rendered = {}
+        for template_name, output_name in TEMPLATES.items():
+            source_path = ROOT / "config" / template_name
+            source = source_path.read_text()
+            result = render(source, values, template_name)
+
+            if output_name.endswith(".json"):
+                json.loads(result)
+
+            rendered[output_name] = result
+
+        output.parent.mkdir(parents=True, exist_ok=True)
+        temporary = Path(tempfile.mkdtemp(
+            prefix=".generated-", dir=output.parent
+        ))
+        try:
+            for relative_name, content in rendered.items():
+                destination = temporary / relative_name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text(content)
+            if output.exists():
+                fail(f"Output appeared during generation; refusing to overwrite: {output}")
+            os.rename(temporary, output)
+        except Exception:
+            shutil.rmtree(temporary, ignore_errors=True)
+            raise
+
+        print(f"Generated {len(rendered)} configuration files in {output}")
+
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

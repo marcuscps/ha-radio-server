@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+
+import concurrent.futures
+import json
+import logging
+import subprocess
+import time
+import urllib.request
+import urllib.error
+from pathlib import Path
+
+CONFIG = json.loads(Path("/opt/ha-ha/config.json").read_text())
+
+INTERVAL = CONFIG["interval_seconds"]
+FAILURES_REQUIRED = CONFIG["failure_threshold"]
+RECOVERY_SECONDS = CONFIG["recovery_seconds"]
+FAILBACK_SECONDS = CONFIG["failback_stability_seconds"]
+INTERFACE = CONFIG["interface"]
+GATEWAY = CONFIG["gateway"]
+TARGETS = CONFIG["targets"]
+HTTP_PORT = CONFIG["ha_http_port"]
+TIMEOUT = CONFIG["probe_timeout_seconds"]
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+
+class HealthTracker:
+    def __init__(self, name):
+        self.name = name
+        self.state = "UNKNOWN"
+        self.failures = 0
+        self.success_since = None
+
+    def update(self, healthy):
+        now = time.monotonic()
+
+        if healthy:
+            self.failures = 0
+
+            if self.state == "HEALTHY":
+                self.success_since = None
+                return
+
+            if self.success_since is None:
+                self.success_since = now
+
+            if now - self.success_since >= RECOVERY_SECONDS:
+                self.state = "HEALTHY"
+                self.success_since = None
+                logging.info("%s state changed to HEALTHY", self.name)
+
+        else:
+            self.success_since = None
+            self.failures += 1
+
+            if self.failures >= FAILURES_REQUIRED and self.state != "UNHEALTHY":
+                self.state = "UNHEALTHY"
+                logging.warning(
+                    "%s state changed to UNHEALTHY after %s consecutive failures",
+                    self.name,
+                    self.failures,
+                )
+
+        return
+
+    def set_unknown(self):
+        self.failures = 0
+        self.success_since = None
+
+        if self.state != "UNKNOWN":
+            self.state = "UNKNOWN"
+            logging.warning(
+                "%s state changed to UNKNOWN because Pi network is unavailable",
+                self.name,
+            )
+
+def interface_up():
+    try:
+        state = Path(f"/sys/class/net/{INTERFACE}/operstate").read_text().strip()
+        return state == "up"
+    except OSError:
+        return False
+
+def ping(address):
+    try:
+        result = subprocess.run(
+            ["/usr/bin/ping", "-n", "-c", "1", "-W", "2", address],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+def http_healthy(address):
+    url = f"http://{address}:{HTTP_PORT}/"
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "ha-ha-observer/1.0"},
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            return response.status == 200
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return False
+
+trackers = {
+    "proxmox": HealthTracker("Proxmox host"),
+    "primary_ha_host": HealthTracker("Primary HAOS host"),
+    "primary_ha_http": HealthTracker("Primary Home Assistant HTTP"),
+    "nas": HealthTracker("NAS host"),
+    "standby_ha_host": HealthTracker("Standby HAOS host"),
+    "standby_ha_http": HealthTracker("Standby Home Assistant HTTP"),
+}
+
+logging.info("Observation-only HA monitor starting")
+logging.info("Monitoring interval: %ss", INTERVAL)
+logging.info("No failover, fencing, radio or VM-control actions are enabled")
+
+proxmox_stable_since = None
+failback_stability_reported = False
+network_was_available = None
+
+while True:
+    cycle_start = time.monotonic()
+
+    network_available = interface_up() and ping(GATEWAY)
+
+    if not network_available:
+        if network_was_available is not False:
+            logging.warning(
+                "Pi network unavailable: interface=%s gateway=%s; target health is UNKNOWN",
+                "up" if interface_up() else "down",
+                GATEWAY,
+            )
+        network_was_available = False
+
+        for tracker in trackers.values():
+            tracker.set_unknown()
+
+        proxmox_stable_since = None
+        failback_stability_reported = False
+
+    else:
+        if network_was_available is not True:
+            logging.info("Pi network available: interface and gateway responding")
+        network_was_available = True
+
+        jobs = {
+            "proxmox": (ping, TARGETS["proxmox"]),
+            "primary_ha_host": (ping, TARGETS["primary_ha"]),
+            "primary_ha_http": (http_healthy, TARGETS["primary_ha"]),
+            "nas": (ping, TARGETS["nas"]),
+            "standby_ha_host": (ping, TARGETS["standby_ha"]),
+            "standby_ha_http": (http_healthy, TARGETS["standby_ha"]),
+        }
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+            futures = {
+                name: pool.submit(function, address)
+                for name, (function, address) in jobs.items()
+            }
+
+            results = {
+                name: future.result()
+                for name, future in futures.items()
+            }
+
+        for name, healthy in results.items():
+            trackers[name].update(healthy)
+
+        # Failback stability uses raw results, not debounced health states.
+        # Any failed primary probe resets the 300-second stability timer.
+        primary_healthy = all(
+            results[name]
+            for name in ("proxmox", "primary_ha_host", "primary_ha_http")
+        )
+
+        if primary_healthy:
+            if proxmox_stable_since is None:
+                proxmox_stable_since = time.monotonic()
+                failback_stability_reported = False
+
+            stable_for = time.monotonic() - proxmox_stable_since
+
+            if stable_for >= FAILBACK_SECONDS and not failback_stability_reported:
+                logging.info(
+                    "Primary has been continuously healthy for %ss; "
+                    "configured failback stability threshold reached",
+                    FAILBACK_SECONDS,
+                )
+                failback_stability_reported = True
+        else:
+            proxmox_stable_since = None
+            failback_stability_reported = False
+
+    elapsed = time.monotonic() - cycle_start
+    time.sleep(max(0, INTERVAL - elapsed))

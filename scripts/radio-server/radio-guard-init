@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+
+/usr/sbin/nft -f /etc/radio-guard.nft
+
+tmp=$(mktemp /opt/radio-ownership/state.XXXXXX)
+trap 'rm -f "$tmp"' EXIT
+
+printf '{"owner": null}\n' > "$tmp"
+chown root:root "$tmp"
+chmod 0600 "$tmp"
+mv -f "$tmp" /opt/radio-ownership/state.json
+
+trap - EXIT

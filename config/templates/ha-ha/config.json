@@ -1,0 +1,16 @@
+{
+  "interval_seconds": 5,
+  "failure_threshold": 3,
+  "recovery_seconds": 30,
+  "failback_stability_seconds": 300,
+  "interface": "{{network.interface}}",
+  "gateway": "{{addresses.gateway}}",
+  "targets": {
+    "proxmox": "{{addresses.proxmox}}",
+    "primary_ha": "{{addresses.primary_ha}}",
+    "nas": "{{addresses.nas}}",
+    "standby_ha": "{{addresses.standby_ha}}"
+  },
+  "ha_http_port": {{ports.ha_http}},
+  "probe_timeout_seconds": 3
+}

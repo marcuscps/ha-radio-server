@@ -1,0 +1,79 @@
+#!/bin/sh
+set -eu
+
+BASE=/opt/radio-ownership
+NFT=/usr/sbin/nft
+SYSTEMCTL=/usr/bin/systemctl
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Run as root." >&2
+    exit 1
+fi
+
+# Serialize recovery with all ownership-controller operations.
+exec 9>"$BASE/controller.lock"
+/usr/bin/flock -x 9
+
+/usr/bin/python3 - <<'PY'
+import json
+import re
+import subprocess
+
+with open("/opt/radio-ownership/state.json") as f:
+    state = json.load(f)
+
+if state.get("owner") is not None:
+    raise SystemExit("Refused: recorded radio owner is not null.")
+
+def nft(*args):
+    r = subprocess.run(
+        ["/usr/sbin/nft", *args],
+        text=True, capture_output=True
+    )
+    if r.returncode:
+        raise SystemExit("Refused: nft validation failed: " + r.stderr.strip())
+    return r.stdout
+
+nft("list", "table", "inet", "radio_guard")
+
+owners = nft("list", "set", "inet", "radio_guard", "ha_owners")
+match = re.search(r"elements\s*=\s*\{([^}]*)\}", owners)
+
+if match and match.group(1).strip():
+    raise SystemExit("Refused: firewall owner set is not empty.")
+
+chain = re.sub(
+    r"\s+", " ",
+    nft("list", "chain", "inet", "radio_guard", "input")
+)
+
+if "type filter hook input" not in chain:
+    raise SystemExit("Refused: invalid firewall input chain.")
+
+if "tcp dport { 6638, 6639 } ip saddr @ha_owners accept" not in chain:
+    raise SystemExit("Refused: firewall allow rule is missing.")
+
+if "tcp dport { 6638, 6639 } drop" not in chain:
+    raise SystemExit("Refused: firewall deny rule is missing.")
+
+print("Ownership state and firewall checks passed.")
+PY
+
+load=$("$SYSTEMCTL" show ser2net.service -p LoadState --value)
+active=$("$SYSTEMCTL" show ser2net.service -p ActiveState --value)
+
+if [ "$load" != "masked" ] || [ "$active" != "inactive" ]; then
+    echo "Refused: ser2net must be inactive and runtime-masked." >&2
+    exit 1
+fi
+
+"$SYSTEMCTL" unmask --runtime ser2net.service
+"$SYSTEMCTL" start ser2net.service
+
+if ! "$SYSTEMCTL" is-active --quiet ser2net.service; then
+    "$SYSTEMCTL" mask --runtime --now ser2net.service || true
+    echo "Recovery failed; ser2net has been re-masked." >&2
+    exit 1
+fi
+
+echo "Recovery successful. ser2net is active; radio ownership remains none."

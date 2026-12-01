@@ -1,0 +1,183 @@
+# Project Status
+
+Last updated: 1 December 2026
+
+This document distinguishes observed facts from planned work. It is not evidence that untested failover behaviour works.
+
+## 1. Current operational state
+
+### Radio server
+
+| Item | Observed state |
+|---|---|
+| Host | Raspberry Pi 4, `radio-server` |
+| Address | `192.0.2.12` |
+| ser2net version | 4.6.4 |
+| ser2net service | Enabled, active |
+| radio-guard service | Enabled, inactive |
+| TCP 6638 listener | Active on 0.0.0.0 |
+| TCP 6639 listener | Active on 0.0.0.0 |
+| nftables `inet radio_guard` | Present |
+| Current firewall owner set | `192.0.2.24` |
+
+Both radio listeners were observed owned by the running ser2net process.
+
+The firewall currently permits the primary HA address and drops other source addresses for TCP ports 6638 and 6639.
+
+### Radio ownership
+
+The ownership controller and restricted primary/standby wrappers are installed.
+
+The controller has been exercised for status and ownership operations in earlier setup work. Its live state must always be checked before any future action; do not assume the owner remains unchanged.
+
+Runtime state is held in `/opt/radio-ownership/state.json`. It is deliberately excluded from Git.
+
+### HA monitor
+
+The monitor is implemented and is observation-only.
+
+Its configured checks include:
+- Gateway and local interface.
+- Proxmox host.
+- Primary HAOS host and HTTP endpoint.
+- NAS host.
+- Standby HAOS host and HTTP endpoint.
+
+The monitor has no failover, fencing, radio or VM-control actions enabled.
+
+A foreground observation test was previously run. A further test of the latest source version remains outstanding.
+
+## 2. Host status
+
+### Proxmox / Beelink
+
+- Debian 12 / Proxmox VE.
+- Primary HAOS VM 101 configured.
+- Keepalived installed and enabled.
+- Keepalived inactive because no election configuration has been installed.
+- Restricted NAS-to-Proxmox fencing mechanism prepared.
+- Actual VM fencing test not performed.
+
+### NAS / TerraMaster
+
+- Debian 13 / OMV.
+- KVM/libvirt hosting standby HAOS.
+- Standby HAOS domain `home-assistant`.
+- Keepalived installed and enabled.
+- Keepalived inactive because no election configuration has been installed.
+- NFS export for the radio server configured.
+
+### Raspberry Pi
+
+- Debian 13.
+- Git installed.
+- NFS client installed.
+- NFS share manually mounted and write-tested.
+- Persistent NFS automount configuration outstanding.
+
+## 3. Radio guard discrepancy — investigate
+
+Observed on 1 December 2026:
+
+- `radio-guard.service` is enabled but inactive.
+- Its unit specifies `Type=oneshot` and `RemainAfterExit=yes`.
+- ser2net declares `Requires=radio-guard.service` and `After=radio-guard.service`.
+- systemd lists the guard as a dependency.
+- No guard execution entries were found in the current boot journal.
+- The guard's execution timestamps are empty.
+- The nftables table `inet radio_guard` exists and contains `192.0.2.24`.
+- Both ser2net listeners are currently active.
+
+The reason for this discrepancy has not been established.
+
+Do not attempt to resolve it by starting or restarting `radio-guard.service`. Its ExecStart script resets the recorded owner to null.
+
+Any investigation or repair must first establish a safe maintenance procedure that preserves radio access and ownership integrity.
+
+## 4. Git repository
+
+Working tree:
+- `/opt/radio-server`
+
+Central bare repository:
+- `/mnt/example-nfs/radio-server.git`
+
+Remote:
+- `nas`
+
+The initial source and configuration copies have been made.
+
+The `.gitignore` file excludes runtime state, lock files, credentials, generated Python files and logs.
+
+The initial repository contents have been checked with `git status`. No initial commit or push has yet been made.
+
+## 5. Implemented components
+
+- [x] Primary HAOS VM on Proxmox.
+- [x] Standby HAOS VM on NAS KVM/libvirt.
+- [x] Independent Pi radio server.
+- [x] ser2net configuration for two radio coordinators.
+- [x] nftables radio ownership firewall.
+- [x] Radio ownership controller.
+- [x] Restricted primary and standby radio wrappers.
+- [x] Manual radio recovery script.
+- [x] Observation-only HA health monitor.
+- [x] NAS-to-Proxmox restricted fencing wrapper prepared.
+- [x] NAS NFS export and Pi write test.
+- [x] Git working repository and NAS bare repository.
+- [x] Initial source/configuration copies.
+- [x] Initial README, architecture and status documentation.
+
+## 6. Outstanding work
+
+### Immediate repository work
+
+- [ ] Review copied files against live originals.
+- [ ] Verify executable file modes in Git.
+- [ ] Review `.gitignore` and check for secrets.
+- [ ] Complete installation and recovery documentation.
+- [ ] Validate scripts without running disruptive actions.
+- [ ] Make initial Git commit.
+- [ ] Push initial commit to NAS bare repository.
+- [ ] Verify the pushed commit and remote branch.
+- [ ] Configure persistent NFS automount safely.
+
+### Radio server
+
+- [ ] Investigate the radio-guard systemd discrepancy.
+- [ ] Establish a safe, documented guard startup and recovery procedure.
+- [ ] Verify radio ownership transitions under a planned test.
+- [ ] Document safe manual recovery and failure cases.
+
+### HA resilience
+
+- [ ] Complete and test the observation-only monitor.
+- [ ] Design and review Keepalived election configuration.
+- [ ] Implement guest-level fencing orchestration.
+- [ ] Validate NAS-to-Proxmox fencing in a controlled maintenance window.
+- [ ] Design safe standby promotion and radio ownership transfer.
+- [ ] Design safe failback with 300-second primary stability.
+- [ ] Implement HA virtual IP management inside the active guest.
+- [ ] Test split-brain prevention and failure scenarios.
+
+## 7. Explicitly not tested or authorised
+
+The following have not been approved for live execution:
+
+- Stopping or force-stopping primary HAOS VM 101.
+- Triggering a real HA failover.
+- Triggering a real HA failback.
+- Enabling Keepalived election.
+- Enabling automatic guest orchestration.
+- Transferring radio ownership during a live HA operation.
+- Running radio recovery or guard initialisation as part of Git setup.
+
+No automatic failover or failback should be enabled until the fencing and recovery design has been validated.
+
+## 8. Operational priority
+
+The immediate priority is to complete and verify the source repository without disturbing the active radio service.
+
+The next priority is to resolve the radio guard startup discrepancy.
+
+Only after those steps should work proceed to controlled fencing and HA failover testing.

@@ -1,0 +1,417 @@
+#!/usr/bin/python3
+
+import fcntl
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+BASE = "/opt/radio-ownership"
+CONFIG = BASE + "/config.json"
+STATE = BASE + "/state.json"
+LOCK = BASE + "/controller.lock"
+
+NFT = "/usr/sbin/nft"
+SS = "/usr/bin/ss"
+SYSTEMCTL = "/usr/bin/systemctl"
+TIMEOUT = 5
+
+
+def run(args):
+    return subprocess.run(args, text=True, capture_output=True)
+
+
+def load_json(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def save_state(owner):
+    fd, tmp = tempfile.mkstemp(dir=BASE, prefix="state.")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump({"owner": owner}, f)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.chown(tmp, 0, 0)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, STATE)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def command(args, label):
+    r = run(args)
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip() or label + " failed")
+    return r.stdout
+
+
+def nft(args):
+    return command([NFT] + args, "nft")
+
+
+def service_properties():
+    output = command(
+        [SYSTEMCTL, "show", "ser2net.service",
+         "-p", "LoadState", "-p", "ActiveState"],
+        "systemctl show"
+    )
+    return dict(
+        line.split("=", 1)
+        for line in output.splitlines()
+        if "=" in line
+    )
+
+
+def service_status():
+    try:
+        props = service_properties()
+        return props.get("LoadState"), props.get("ActiveState")
+    except Exception:
+        return "unknown", "unknown"
+
+
+def service_available():
+    load, active = service_status()
+    return load != "masked" and active == "active"
+
+
+def mask_ser2net():
+    r = run([SYSTEMCTL, "mask", "--runtime", "--now",
+             "ser2net.service"])
+
+    load, active = service_status()
+
+    if load != "masked" or active != "inactive":
+        detail = r.stderr.strip() or "systemd did not confirm the mask"
+        raise RuntimeError(
+            "Could not verify ser2net stopped and masked: " + detail
+        )
+
+
+def firewall_check(ports):
+    nft(["list", "table", "inet", "radio_guard"])
+    set_text = nft(
+        ["list", "set", "inet", "radio_guard", "ha_owners"]
+    )
+    chain = nft(
+        ["list", "chain", "inet", "radio_guard", "input"]
+    )
+
+    compact = re.sub(r"\s+", " ", chain)
+    port_expr = "{ " + ", ".join(str(p) for p in ports) + " }"
+
+    if "type filter hook input" not in compact:
+        raise RuntimeError("Firewall input chain is invalid")
+    if f"tcp dport {port_expr} ip saddr @ha_owners accept" not in compact:
+        raise RuntimeError("Firewall owner allow rule is missing")
+    if f"tcp dport {port_expr} drop" not in compact:
+        raise RuntimeError("Firewall deny rule is missing")
+    if "set ha_owners" not in set_text or "type ipv4_addr" not in set_text:
+        raise RuntimeError("Firewall owner set is invalid")
+
+    return set_text
+
+
+def firewall_elements(ports):
+    text = firewall_check(ports)
+    match = re.search(r"elements\s*=\s*\{([^}]*)\}", text)
+    if not match:
+        return set()
+    return {
+        item.strip()
+        for item in match.group(1).split(",")
+        if item.strip()
+    }
+
+
+def firewall_clear():
+    # Emergency revocation must not depend on full ruleset validation.
+    nft(["flush", "set", "inet", "radio_guard", "ha_owners"])
+
+    text = nft(["list", "set", "inet", "radio_guard", "ha_owners"])
+    match = re.search(r"elements\s*=\s*\{([^}]*)\}", text)
+
+    if match and match.group(1).strip():
+        raise RuntimeError("Firewall owner set is not empty")
+
+
+def firewall_allow(ip, ports):
+    firewall_check(ports)
+    nft([
+        "add", "element", "inet", "radio_guard",
+        "ha_owners", "{", ip, "}"
+    ])
+
+    if firewall_elements(ports) != {ip}:
+        raise RuntimeError("Could not verify new firewall owner")
+
+
+def sessions(ip, port):
+    return command(
+        [SS, "-Htn", "dst", ip, "sport", "=", ":" + str(port)],
+        "ss session query"
+    ).strip()
+
+
+def close_sessions(ip, ports):
+    for port in ports:
+        command(
+            [SS, "-K", "-n", "dst", ip,
+             "sport", "=", ":" + str(port)],
+            "ss session termination"
+        )
+
+    deadline = time.monotonic() + TIMEOUT
+
+    while time.monotonic() < deadline:
+        if not any(sessions(ip, p) for p in ports):
+            return
+        time.sleep(0.2)
+
+    raise RuntimeError("Radio sessions remain for " + ip)
+
+
+def close_all(config):
+    for ip in config["owners"].values():
+        close_sessions(ip, config["ports"])
+
+
+def fence_radios(config):
+    # Return True if normal fencing succeeded, False if fallback was needed.
+    errors = []
+
+    try:
+        firewall_clear()
+    except Exception as e:
+        errors.append("firewall revocation: " + str(e))
+
+    if not errors:
+        try:
+            close_all(config)
+        except Exception as e:
+            errors.append("session termination: " + str(e))
+
+    if not errors:
+        return True
+
+    try:
+        mask_ser2net()
+        return False
+    except Exception as e:
+        raise RuntimeError(
+            "; ".join(errors) +
+            "; emergency ser2net shutdown also failed: " + str(e)
+        )
+
+
+def fail_closed(config):
+    # State is cleared only after fencing has been positively verified.
+    normal = fence_radios(config)
+    save_state(None)
+    return normal
+
+
+def validate_config(config, state):
+    owners = config["owners"]
+    ports = config["ports"]
+
+    if set(owners) != {"primary", "standby"}:
+        raise RuntimeError("Unexpected owner names")
+
+    for ip in owners.values():
+        ipaddress.IPv4Address(ip)
+
+    if len(set(owners.values())) != 2:
+        raise RuntimeError("Owner IP addresses must be different")
+
+    if not ports or len(set(ports)) != len(ports):
+        raise RuntimeError("Invalid radio ports")
+
+    if any(not isinstance(p, int) or not 1 <= p <= 65535 for p in ports):
+        raise RuntimeError("Invalid radio port number")
+
+    if state.get("owner") not in (None, "primary", "standby"):
+        raise RuntimeError("Invalid recorded owner")
+
+
+def status(config, state):
+    print("Recorded owner:", state.get("owner") or "none")
+
+    load, active = service_status()
+    print("ser2net load state:", load)
+    print("ser2net active state:", active)
+
+    try:
+        elements = firewall_elements(config["ports"])
+        print("Firewall owner IPs:", ", ".join(sorted(elements)) or "none")
+
+        recorded = state.get("owner")
+        expected = (
+            {config["owners"][recorded]}
+            if recorded is not None else set()
+        )
+
+        if elements != expected:
+            print("WARNING: Recorded owner and firewall owner do not match")
+    except Exception as e:
+        print("Firewall validation ERROR:", e)
+
+    print("Radio sessions:")
+    found = False
+
+    for name, ip in config["owners"].items():
+        for port in config["ports"]:
+            try:
+                s = sessions(ip, port)
+            except Exception as e:
+                print(name, ip, "port", port, "query ERROR:", e)
+                found = True
+                continue
+
+            if s:
+                found = True
+                print(name, ip, "port", port, s)
+
+    if not found:
+        print("None")
+
+
+def main():
+    if os.geteuid() != 0:
+        sys.exit("Run as root.")
+
+    commands = {
+        "status",
+        "acquire-primary", "acquire-standby",
+        "release-primary", "release-standby",
+        "takeover-primary", "takeover-standby"
+    }
+
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+        sys.exit("Invalid command.")
+
+    command_name = sys.argv[1]
+
+    os.chown(LOCK, 0, 0)
+    os.chmod(LOCK, 0o600)
+
+    with open(LOCK, "r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+        config = load_json(CONFIG)
+        state = load_json(STATE)
+        validate_config(config, state)
+
+        if command_name == "status":
+            status(config, state)
+            return
+
+        owner = (
+            "primary" if command_name.endswith("primary")
+            else "standby"
+        )
+        current = state.get("owner")
+        ip = config["owners"][owner]
+        ports = config["ports"]
+
+        if command_name.startswith("release"):
+            if current is None:
+                print("No current owner.")
+                return
+
+            if current != owner:
+                sys.exit(
+                    "Release refused: " + current + " owns the radios."
+                )
+
+            normal = fail_closed(config)
+
+            if normal:
+                print("Released:", owner)
+            else:
+                print(
+                    "Released:", owner,
+                    "(ser2net stopped and runtime-masked; local recovery required)"
+                )
+            return
+
+        takeover = command_name.startswith("takeover")
+
+        if current == owner:
+            if not service_available():
+                sys.exit(
+                    "Ownership recorded, but ser2net is not available. "
+                    "Local recovery required."
+                )
+
+            try:
+                elements = firewall_elements(ports)
+            except Exception as e:
+                sys.exit("Firewall validation failed: " + str(e))
+
+            if elements == {ip}:
+                print("Already owner:", owner)
+                return
+
+            sys.exit(
+                "Ownership state inconsistent. Manual recovery required."
+            )
+
+        if current is not None and not takeover:
+            sys.exit(
+                "Acquisition refused: " + current +
+                " still owns the radios. Use explicit takeover if intended."
+            )
+
+        if not service_available():
+            sys.exit(
+                "ser2net is not active and available. "
+                "Ownership cannot be granted; local recovery required."
+            )
+
+        try:
+            normal = fence_radios(config)
+            save_state(None)
+
+            if not normal:
+                raise RuntimeError(
+                    "ser2net was stopped and runtime-masked; "
+                    "local recovery is required before granting ownership"
+                )
+
+            if not service_available():
+                raise RuntimeError("ser2net is not active")
+
+            firewall_allow(ip, ports)
+            save_state(owner)
+
+        except Exception as original:
+            try:
+                fail_closed(config)
+            except Exception as fencing_error:
+                raise RuntimeError(
+                    str(original) +
+                    "; CRITICAL: could not verify safe fencing: " +
+                    str(fencing_error)
+                )
+            raise
+
+        print(
+            ("Takeover completed: " if takeover else "Ownership granted: ")
+            + owner + " " + ip
+        )
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        sys.exit("ERROR: " + str(e))

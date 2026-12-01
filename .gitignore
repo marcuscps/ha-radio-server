@@ -1,0 +1,34 @@
+# Runtime state and locks
+state.json
+controller.lock
+*.pid
+*.lock
+
+# Secrets and credentials
+.env
+.env.*
+*.key
+*.pem
+*.pub
+id_*
+authorized_keys
+known_hosts
+
+# Python generated files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+*~
+
+# OS/editor metadata
+.DS_Store
+Thumbs.db
+
+# Local environment definitions and generated configuration
+config/DEFS.json
+config/generated/

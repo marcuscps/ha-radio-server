@@ -1,0 +1,79 @@
+# Home Assistant Resilience and Radio Server
+
+This repository contains the source code, configuration templates and operational documentation for a Home Assistant resilience project.
+
+It covers:
+
+- Primary Home Assistant OS (HAOS) on Proxmox.
+- Standby HAOS on a TerraMaster NAS running Debian/OMV with KVM/libvirt.
+- An independent Raspberry Pi radio server providing network access to two USB radio coordinators.
+- Radio ownership control and firewall enforcement.
+- An observation-only HA health monitor.
+- A Git-based source and configuration management workflow.
+
+## Current status
+
+The radio server and its ownership-control components are operational.
+
+The HA monitor is observation-only. Automatic HA failover and failback are not yet implemented or authorised for live testing.
+
+See [STATUS.md](STATUS.md) for the verified state and outstanding work.
+
+## Repository layout
+
+| Path | Purpose |
+|---|---|
+| `scripts/ha-ha/` | HA health monitoring |
+| `scripts/radio-server/` | Radio ownership and recovery scripts |
+| `scripts/config/` | Configuration generator |
+| `config/DEFS.example.json` | Safe example definitions |
+| `config/templates/` | Parameterised configuration templates |
+| `config/radio-server/` | Static firewall configuration |
+| `config/DEFS.json` | Local definitions; excluded from Git |
+| `config/generated/` | Generated output; excluded from Git |
+| `systemd/radio-server/` | Systemd unit and drop-in files |
+| `docs/` | Architecture and operational documentation |
+| `docs/archive/` | Historical script versions |
+
+## Configuration generation
+
+Copy `config/DEFS.example.json` to `config/DEFS.json` and replace the example values with your actual network addresses, radio ports and USB serial device paths.
+
+Generate configurations with `python3 scripts/config/generate.py`.
+
+The generator validates definitions and writes five files under `config/generated/`. It refuses example serial paths and will not overwrite existing output. It does not install, deploy, apply or restart anything. Review generated files before any separately authorised deployment.
+
+The local definitions file and generated output are excluded from Git.
+
+## Important safety rules
+
+1. Never allow both HAOS instances to control the radios simultaneously.
+2. Never promote the standby HAOS instance unless the primary guest has been positively fenced.
+3. Radio fencing alone does not prove that the old HAOS instance is stopped.
+4. If fencing cannot be confirmed, do not promote the standby.
+5. Do not run `radio-guard-init` casually: it resets the recorded radio owner to `null`.
+6. Do not run recovery, takeover or VM-control commands as routine installation steps.
+7. Keep runtime state, locks, logs and private keys outside Git.
+8. Keep the live radio services independent of the NAS Git repository.
+
+Prefer an outage over split-brain operation.
+
+## Git workflow
+
+The working repository is `/opt/radio-server` on the Raspberry Pi.
+
+The central bare repository is on the NAS at:
+
+`/mnt/example-nfs/radio-server.git`
+
+The remote is named `nas`.
+
+Git is for source control and recovery documentation. The live services must not depend on the NAS being available.
+
+## Changes and deployment
+
+Changes should be made in the Git working tree, reviewed, validated and committed before any deployment.
+
+Do not deploy configuration changes directly from the repository without reviewing their effect on the running system.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [STATUS.md](STATUS.md).

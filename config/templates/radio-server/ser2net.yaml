@@ -1,0 +1,18 @@
+%YAML 1.1
+---
+
+connection: &skyconnect
+    accepter: tcp,0.0.0.0,{{ports.skyconnect}}
+    enable: on
+    connector: serialdev,/dev/serial/by-id/{{devices.skyconnect}},
+               115200n81
+               local
+               rtscts
+
+connection: &zbt1
+    accepter: tcp,0.0.0.0,{{ports.zbt1}}
+    enable: on
+    connector: serialdev,/dev/serial/by-id/{{devices.zbt1}},
+               460800n81
+               local
+               rtscts

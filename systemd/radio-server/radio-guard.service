@@ -1,0 +1,13 @@
+[Unit]
+Description=Radio ownership firewall
+DefaultDependencies=no
+After=local-fs.target
+Before=ser2net.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/radio-guard-init
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,23 @@
+{
+  "network": {
+    "interface": "eth0"
+  },
+  "addresses": {
+    "gateway": "192.0.2.1",
+    "radio_server": "192.0.2.12",
+    "ha_vip": "192.0.2.14",
+    "proxmox": "192.0.2.20",
+    "primary_ha": "192.0.2.24",
+    "nas": "192.0.2.30",
+    "standby_ha": "192.0.2.34"
+  },
+  "ports": {
+    "ha_http": 8123,
+    "skyconnect": 6638,
+    "zbt1": 6639
+  },
+  "devices": {
+    "skyconnect": "/dev/serial/by-id/REPLACE_WITH_SKYCONNECT_DEVICE_ID",
+    "zbt1": "/dev/serial/by-id/REPLACE_WITH_ZBT1_DEVICE_ID"
+  }
+}

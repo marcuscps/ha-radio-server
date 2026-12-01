@@ -1,0 +1,154 @@
+#!/usr/bin/python3
+
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+BASE = "/opt/radio-ownership"
+CONFIG = BASE + "/config.json"
+STATE = BASE + "/state.json"
+LOCK = BASE + "/controller.lock"
+
+def run(args):
+    return subprocess.run(args, text=True, capture_output=True)
+
+def load_json(path):
+    with open(path) as f:
+        return json.load(f)
+
+def save_state(owner):
+    fd, tmp = tempfile.mkstemp(dir=BASE)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump({"owner": owner}, f)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, STATE)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+def firewall_clear():
+    r = run(["/usr/sbin/nft", "flush", "set",
+             "inet", "radio_guard", "ha_owners"])
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip())
+
+def firewall_allow(ip):
+    r = run(["/usr/sbin/nft", "add", "element",
+             "inet", "radio_guard", "ha_owners",
+             "{", ip, "}"])
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip())
+
+def sessions(ip, port):
+    r = run(["/usr/bin/ss", "-Htn",
+             "dst", ip, "sport", "=", ":" + str(port)])
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip())
+    return r.stdout.strip()
+
+def close_sessions(ip, ports):
+    for port in ports:
+        run(["/usr/bin/ss", "-K", "dst", ip,
+             "sport", "=", ":" + str(port)])
+
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if not any(sessions(ip, p) for p in ports):
+            return
+        time.sleep(0.2)
+
+    raise RuntimeError("Radio sessions still exist for " + ip)
+
+def status(config, state):
+    print("Owner:", state.get("owner") or "none")
+    print("\nFirewall set:")
+    r = run(["/usr/sbin/nft", "list", "set",
+             "inet", "radio_guard", "ha_owners"])
+    print(r.stdout or r.stderr)
+
+    print("Radio sessions:")
+    for name, ip in config["owners"].items():
+        for port in config["ports"]:
+            s = sessions(ip, port)
+            if s:
+                print(name, ip, "port", port, s)
+
+def main():
+    if os.geteuid() != 0:
+        sys.exit("Run as root.")
+
+    if len(sys.argv) != 2 or sys.argv[1] not in (
+        "status", "acquire-primary", "acquire-standby",
+        "release-primary", "release-standby"
+    ):
+        sys.exit("Usage: radio-ownerctl status|acquire-primary|"
+                 "acquire-standby|release-primary|release-standby")
+
+    config = load_json(CONFIG)
+    state = load_json(STATE)
+    command = sys.argv[1]
+
+    with open(LOCK, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = load_json(STATE)
+        current = state.get("owner")
+
+        if command == "status":
+            status(config, state)
+            return
+
+        owner = "primary" if command.endswith("primary") else "standby"
+        ip = config["owners"][owner]
+
+        if command.startswith("release"):
+            if current is None:
+                print("No current owner.")
+                return
+            if current != owner:
+                sys.exit("Release refused: " + current + " owns the radios.")
+
+            save_state(None)
+            firewall_clear()
+            close_sessions(ip, config["ports"])
+            print("Released:", owner)
+            return
+
+        if current == owner:
+            firewall_clear()
+            firewall_allow(ip)
+            print("Already owner:", owner)
+            return
+
+        # Revoke access before terminating any existing sessions.
+        save_state(None)
+        firewall_clear()
+
+        try:
+            # Clear sessions from either HA instance before granting access.
+            for old_ip in config["owners"].values():
+                close_sessions(old_ip, config["ports"])
+
+            firewall_allow(ip)
+            save_state(owner)
+            print("Ownership granted:", owner, ip)
+
+        except Exception:
+            try:
+                firewall_clear()
+            finally:
+                save_state(None)
+            raise
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        sys.exit("ERROR: " + str(e))

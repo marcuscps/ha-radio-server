@@ -1,0 +1,7 @@
+{
+  "owners": {
+    "primary": "{{addresses.primary_ha}}",
+    "standby": "{{addresses.standby_ha}}"
+  },
+  "ports": [{{ports.skyconnect}}, {{ports.zbt1}}]
+}
