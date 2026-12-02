@@ -1,0 +1,14 @@
+[Unit]
+Description=Home Assistant Dashboard Access Firewall
+Wants=network-online.target
+After=network-online.target
+Before=ha-ha-web.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f /etc/ha-dashboard.nft
+ExecStop=/usr/sbin/nft delete table inet ha_dashboard
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

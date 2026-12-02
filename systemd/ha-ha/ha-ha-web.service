@@ -1,0 +1,34 @@
+[Unit]
+Description=Home Assistant Resilience Read-Only Web Dashboard
+Wants=network-online.target
+Requires=ha-dashboard-firewall.service
+After=network-online.target ha-dashboard-firewall.service
+
+[Service]
+Type=simple
+User=ha-monitor
+Group=ha-monitor
+
+ExecStart=/usr/bin/python3 /opt/ha-ha/web.py --host 10.0.10.12 --port 8080
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

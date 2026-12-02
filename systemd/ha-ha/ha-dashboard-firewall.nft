@@ -1,0 +1,11 @@
+destroy table inet ha_dashboard
+
+table inet ha_dashboard {
+    chain input {
+        type filter hook input priority -9; policy accept;
+
+        iifname "lo" tcp dport 8080 accept
+        ip saddr { 10.0.10.21, 10.0.10.31 } tcp dport 8080 accept
+        tcp dport 8080 drop
+    }
+}
