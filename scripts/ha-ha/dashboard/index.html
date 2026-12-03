@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>HA Resilience</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<main>
+<h1>Home Assistant Resilience</h1>
+<p class="sub">Read-only system overview · Pi controller</p>
+
+<section class="panel" aria-labelledby="ownership-heading">
+<h2 id="ownership-heading">Authoritative ownership</h2>
+<div id="ownership" class="facts"><div class="muted">Loading…</div></div>
+</section>
+
+<section class="panel" aria-labelledby="services-heading">
+<h2 id="services-heading">Service ownership and health</h2>
+<div id="switchboard" class="switchboard" role="table" aria-label="Service health and ownership">
+<div class="muted">Loading service status…</div>
+</div>
+<small>Rockers show recorded ownership only. They are not controls.</small>
+</section>
+
+<section class="panel" aria-labelledby="infra-heading">
+<h2 id="infra-heading">Infrastructure verification</h2>
+<div id="infrastructure" class="facts"></div>
+</section>
+
+<section class="panel" aria-labelledby="events-heading">
+<h2 id="events-heading">Recent controller events</h2>
+<div id="events" class="muted">No events available</div>
+</section>
+
+<footer>
+<p>Live probes are instantaneous observations, not the monitor's debounced health decisions. VIP and radio ownership are not yet independently verified. This page cannot perform switching or control infrastructure.</p>
+<p id="refreshed" class="muted">Waiting for first update</p>
+</footer>
+</main>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

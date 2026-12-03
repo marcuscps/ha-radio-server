@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 1 December 2026
+Last updated: 3 December 2026
 
 This document distinguishes observed facts from planned work. It is not evidence that untested failover behaviour works.
 
@@ -120,6 +120,8 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [x] Restricted primary and standby radio wrappers.
 - [x] Manual radio recovery script.
 - [x] Observation-only HA health monitor.
+- [x] Generic HTTP, TCP and DNS service probes.
+- [x] Static dashboard assets with a read-only service health and ownership view.
 - [x] NAS-to-Proxmox restricted fencing wrapper prepared.
 - [x] NAS NFS export and Pi write test.
 - [x] Git working repository and NAS bare repository.
@@ -147,6 +149,7 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 ### HA resilience
 
 - [x] Deploy and verify the observation-only monitor service.
+- [ ] Deploy the updated dashboard assets and Inadyn DNS probe configuration to the Pi.
 - [ ] Design and review Keepalived election configuration.
 - [ ] Implement guest-level fencing orchestration.
 - [ ] Validate NAS-to-Proxmox fencing in a controlled maintenance window.

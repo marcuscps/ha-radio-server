@@ -3,9 +3,11 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 MODULE = Path(__file__).resolve().parents[1] / "scripts/ha-ha/web.py"
+DASHBOARD = MODULE.parent / "dashboard"
 spec = importlib.util.spec_from_file_location("ha_web", MODULE)
 web = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(web)
@@ -136,13 +138,41 @@ class DashboardTests(unittest.TestCase):
             web.aggregate_health("UNKNOWN", "UNHEALTHY"), "UNHEALTHY"
         )
 
-    def test_switchboard_is_present_and_read_only(self):
-        self.assertIn('id="switchboard"', web.PAGE)
-        self.assertIn("NginX Proxy Manager", web.PAGE)
-        self.assertIn("Home Assistant", web.PAGE)
-        self.assertIn("renderSwitchboard(d)", web.PAGE)
-        self.assertIn("function rocker(owner,tooltip)", web.PAGE)
-        self.assertIn("They are not controls", web.PAGE)
+    def test_dashboard_assets_exist(self):
+        for name in (
+            "index.html", "app.js", "api.js", "ui.js", "styles.css",
+        ):
+            self.assertTrue((DASHBOARD / name).is_file(), name)
+
+    def test_static_routes_cover_dashboard_assets(self):
+        files = {name for name, _ in web.STATIC_ROUTES.values()}
+        self.assertEqual(
+            files,
+            {"index.html", "app.js", "api.js", "ui.js", "styles.css"},
+        )
+
+    def test_page_is_read_only(self):
+        page = (DASHBOARD / "index.html").read_text()
+        scripts = (
+            (DASHBOARD / "app.js").read_text()
+            + (DASHBOARD / "ui.js").read_text()
+        )
+
+        self.assertIn('id="switchboard"', page)
+        self.assertIn(
+            "Rockers show recorded ownership only. They are not controls.",
+            page,
+        )
+
+        for source in (page, scripts):
+            self.assertNotIn("Switch to Primary", source)
+            self.assertNotIn("Switch to Secondary", source)
+
+    def test_page_uses_external_assets_only(self):
+        page = (DASHBOARD / "index.html").read_text()
+        self.assertNotIn("<style", page)
+        self.assertNotIn("<script>", page)
+        self.assertIn('<script type="module" src="/app.js"></script>', page)
 
     def test_controller_snapshot_exposes_component_ownership(self):
         self.write_initialised_controller()
@@ -157,9 +187,143 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(component["state"], "UNKNOWN")
             self.assertIsNone(component["active_owner"])
 
-    def test_page_has_no_switch_controls(self):
-        self.assertNotIn("Switch to Primary", web.PAGE)
-        self.assertNotIn("Switch to Secondary", web.PAGE)
+    def test_service_specs_requires_configured_services(self):
+        for services in (None, [], {}):
+            config = {"services": services} if services is not None else {}
+            with self.assertRaises(ValueError):
+                web.service_specs(config)
+
+    def test_service_specs_returns_configured_services(self):
+        services = [{"id": "inadyn", "label": "Inadyn"}]
+        self.assertEqual(
+            web.service_specs({"services": services}),
+            services,
+        )
+
+    def test_service_rows_support_single_sided_services(self):
+        services = [
+            {
+                "id": "inadyn",
+                "label": "Inadyn DDNS",
+                "primary": {
+                    "label": "Shared record",
+                    "probe": {"type": "dns", "name": "ha.example.net"},
+                },
+            }
+        ]
+        results = {"service:inadyn:primary": True}
+
+        rows = web.build_service_rows(services, results, {})
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["label"], "Inadyn DDNS")
+        self.assertEqual(rows[0]["primary"]["label"], "Shared record")
+        self.assertEqual(rows[0]["primary"]["health"], "HEALTHY")
+        self.assertIsNone(rows[0]["secondary"])
+        self.assertNotIn("ownership", rows[0])
+
+    def test_host_row_aggregates_component_services(self):
+        services = [
+            {
+                "id": "home_assistant",
+                "label": "Home Assistant",
+                "component": "home_assistant",
+                "primary": {
+                    "label": "Primary",
+                    "probe": {
+                        "type": "http",
+                        "address": "192.0.2.24",
+                        "port": 8123,
+                    },
+                },
+                "secondary": {
+                    "label": "Secondary",
+                    "probe": {
+                        "type": "http",
+                        "address": "192.0.2.34",
+                        "port": 8123,
+                    },
+                },
+            }
+        ]
+        results = {
+            "host:proxmox": True,
+            "host:primary_ha": True,
+            "host:nas": True,
+            "host:standby_ha": False,
+            "service:home_assistant:primary": True,
+            "service:home_assistant:secondary": True,
+        }
+
+        row = web.build_host_row(
+            services, results, {"owner": "PRIMARY"}
+        )
+
+        self.assertEqual(row["primary"]["health"], "HEALTHY")
+        self.assertEqual(row["secondary"]["health"], "UNHEALTHY")
+        self.assertEqual(row["ownership"]["owner"], "primary")
+
+    def test_dns_probe_reports_resolution(self):
+        with patch.object(
+            web.shutil, "which", return_value="/usr/bin/getent"
+        ), patch.object(web.subprocess, "run") as run:
+            run.return_value = SimpleNamespace(
+                returncode=0,
+                stdout="192.0.2.24  ha.example\n",
+            )
+            self.assertTrue(
+                web.probe_value(
+                    {"type": "dns", "name": "ha.example"}, 3
+                )
+            )
+
+    def test_dns_probe_can_require_an_address(self):
+        with patch.object(
+            web.shutil, "which", return_value="/usr/bin/getent"
+        ), patch.object(web.subprocess, "run") as run:
+            run.return_value = SimpleNamespace(
+                returncode=0,
+                stdout="192.0.2.24  ha.example\n",
+            )
+            self.assertTrue(
+                web.probe_value(
+                    {
+                        "type": "dns",
+                        "name": "ha.example",
+                        "expect": "192.0.2.24",
+                    },
+                    3,
+                )
+            )
+            self.assertFalse(
+                web.probe_value(
+                    {
+                        "type": "dns",
+                        "name": "ha.example",
+                        "expect": "192.0.2.99",
+                    },
+                    3,
+                )
+            )
+
+    def test_dns_probe_reports_failure(self):
+        with patch.object(
+            web.shutil, "which", return_value="/usr/bin/getent"
+        ), patch.object(web.subprocess, "run") as run:
+            run.return_value = SimpleNamespace(
+                returncode=2, stdout=""
+            )
+            self.assertFalse(
+                web.probe_value(
+                    {"type": "dns", "name": "missing.example"}, 3
+                )
+            )
+
+    def test_unknown_probe_type_is_unknown(self):
+        self.assertIsNone(
+            web.probe_value({"type": "carrier-pigeon"}, 3)
+        )
+        self.assertIsNone(web.probe_value(None, 3))
 
     def test_post_is_explicitly_rejected(self):
         source = MODULE.read_text()

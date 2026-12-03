@@ -5,6 +5,9 @@ import argparse
 import concurrent.futures
 import json
 import logging
+import os
+import shutil
+import socket
 import subprocess
 import sys
 import urllib.error
@@ -16,246 +19,53 @@ from pathlib import Path
 CONFIG = Path("/opt/ha-ha/config.json")
 STATE_FILE = Path("/var/lib/ha-resilience/state.json")
 JOURNAL = Path("/var/lib/ha-resilience/journal.jsonl")
+DASHBOARD_DIR = Path(os.environ.get(
+    "HA_DASHBOARD_DIR",
+    str(Path(__file__).resolve().parent / "dashboard"),
+))
 
-PAGE = r"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow">
-<title>HA Resilience</title>
-<style>
-:root{color-scheme:dark;font-family:system-ui,sans-serif}
-body{margin:0;background:#101820;color:#e8edf2}
-main{max-width:900px;margin:36px auto;padding:0 18px}
-h1{font-size:1.7rem;margin-bottom:4px}
-h2{font-size:1.05rem;margin:0 0 14px}
-.sub{color:#aab7c4;margin-top:0}
-.panel{background:#1c2935;border:1px solid #344454;
-border-radius:12px;padding:18px;margin:16px 0}
-.switchboard{display:flex;flex-direction:column;gap:0}
-.switch-row{display:grid;
-grid-template-columns:minmax(145px,1.3fr) minmax(95px,1fr) 76px minmax(95px,1fr);
-align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid #344454}
-.switch-row:last-child{border-bottom:0}
-.switch-header{padding-top:0;color:#aab7c4;font-size:.88rem;font-weight:700}
-.switch-label{font-weight:650}
-.switch-cell{min-width:0;text-align:center}
-.switch-cell-label{display:block;font-weight:650}
-.health-line{height:5px;border-radius:5px;margin:7px 5px 0;
-background:#65717d;cursor:help}
-.health-line.HEALTHY{background:#36d995}
-.health-line.UNHEALTHY{background:#ff626b}
-.health-line.UNKNOWN{background:#e7b84f}
-.rocker{height:30px;width:68px;margin:auto;border-radius:18px;
-background:#101820;border:1px solid #526170;display:flex;
-align-items:center;justify-content:flex-start;position:relative;
-color:#aab7c4;font-size:.68rem;font-weight:700;cursor:help}
-.rocker-knob{position:absolute;width:24px;height:24px;border-radius:50%;
-background:#687786;top:2px;left:2px;transition:left .15s,right .15s}
-.rocker.selected-primary .rocker-knob{left:2px;background:#36d995}
-.rocker.selected-secondary .rocker-knob{left:auto;right:2px;background:#36d995}
-@media(max-width:560px){
-.switch-row{grid-template-columns:minmax(105px,1.2fr) minmax(65px,1fr) 60px minmax(65px,1fr);gap:5px}
-.switch-label{font-size:.83rem}
-.switch-cell-label{font-size:.82rem}
-.rocker{width:54px}
+STATIC_ROUTES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/api.js": ("api.js", "text/javascript; charset=utf-8"),
+    "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
+    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
 }
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
-.item{display:flex;justify-content:space-between;gap:12px;
-padding:10px 0;border-bottom:1px solid #344454}
-.item:last-child{border:0}
-.status{font-weight:700}
-.HEALTHY{color:#55d69e}.UNHEALTHY,.FAULT{color:#ff7777}
-.UNKNOWN,.NOT_VERIFIED,.NOT_INITIALISED{color:#f3c969}
-small,.muted{color:#aab7c4}
-pre{white-space:pre-wrap;overflow-wrap:anywhere}
-#events{font-size:.9rem}
-footer{color:#8293a3;font-size:.8rem;margin:24px 0}
-</style>
-</head>
-<body>
-<main>
-<h1>Home Assistant Resilience</h1>
-<p class="sub">Read-only system overview · Pi controller</p>
 
-<div class="panel">
-<h2>Authoritative ownership</h2>
-<div class="item"><span>Controller state</span><strong id="state">Loading</strong></div>
-<div class="item"><span>Active owner</span><strong id="owner">Loading</strong></div>
-<div class="item"><span>Last state update</span><strong id="updated">—</strong></div>
-<div class="item"><span>Monitor service</span><strong id="monitor">—</strong></div>
-</div>
-
-<div class="panel">
-<h2>Service ownership and health</h2>
-<div id="switchboard" class="switchboard">
-<div class="muted">Loading service status…</div>
-</div>
-<small>Rockers show recorded ownership only. They are not controls.</small>
-</div>
-
-<div class="panel">
-<h2>Infrastructure verification</h2>
-<div id="infrastructure"></div>
-</div>
-
-<div class="panel">
-<h2>Recent controller events</h2>
-<div id="events" class="muted">No events available</div>
-</div>
-
-<footer>
-Live probes are instantaneous observations, not the monitor's debounced
-health decisions. VIP and radio ownership are not yet independently verified.
-This page cannot perform switching or control infrastructure.
-<br><span id="refreshed">Waiting for first update</span>
-</footer>
-</main>
-<script>
-function statusClass(s){return s.replace(/[^A-Z_]/g,'')}
-function item(name,value){
-  const d=document.createElement('div');d.className='item';
-  const a=document.createElement('span');a.textContent=name;
-  const b=document.createElement('strong');
-  b.className='status '+statusClass(value);b.textContent=value;
-  d.append(a,b);return d;
-}
-function renderList(id,entries){
-  const el=document.getElementById(id);el.replaceChildren();
-  Object.entries(entries).forEach(([k,v])=>el.append(item(k,v)));
-}
-function healthCell(label,status,tooltip){
-  const cell=document.createElement('div');
-  cell.className='switch-cell';
-  const text=document.createElement('span');
-  text.className='switch-cell-label';
-  text.textContent=label;
-  const line=document.createElement('div');
-  line.className='health-line '+statusClass(status);
-  line.title=tooltip;
-  line.setAttribute('role','img');
-  line.setAttribute('aria-label',tooltip);
-  cell.append(text,line);
-  return cell;
-}
-function rocker(owner,tooltip){
-  const el=document.createElement('div');
-  el.className='rocker';
-  if(owner==='primary')el.classList.add('selected-primary');
-  if(owner==='secondary')el.classList.add('selected-secondary');
-  el.title=tooltip;
-  el.setAttribute('role','img');
-  el.setAttribute('aria-label',tooltip);
-  const knob=document.createElement('span');knob.className='rocker-knob';
-  el.append(knob);
-  return el;
-}
-function switchRow(label,leftLabel,leftStatus,leftTip,owner,ownerTip,
-                   rightLabel,rightStatus,rightTip){
-  const row=document.createElement('div');
-  row.className='switch-row';
-  const heading=document.createElement('div');
-  heading.className='switch-label';
-  heading.textContent=label;
-  row.append(
-    heading,
-    healthCell(leftLabel,leftStatus,leftTip),
-    rocker(owner,ownerTip),
-    healthCell(rightLabel,rightStatus,rightTip)
-  );
-  return row;
-}
-function renderSwitchboard(d){
-  const root=document.getElementById('switchboard');
-  root.replaceChildren();
-  const s=d.switchboard;
-  const header=document.createElement('div');
-  header.className='switch-row switch-header';
-  const blank=document.createElement('div');
-  const primary=document.createElement('div');
-  primary.className='switch-cell';
-  primary.textContent='Primary';
-  const secondary=document.createElement('div');
-  secondary.className='switch-cell';
-  secondary.textContent='Secondary';
-  header.append(blank,primary,document.createElement('div'),secondary);
-  root.append(header);
-
-  const components=d.controller.components||{};
-  const npmOwner=components.nginx_proxy_manager?.active_owner||'UNKNOWN';
-  const haOwner=components.home_assistant?.active_owner||'UNKNOWN';
-
-  root.append(
-    switchRow(
-      'Host switch','Primary',s.primary.overall,s.primary.tooltips.overall,
-      d.controller.owner.toLowerCase(),
-      'Recorded overall controller ownership: '+d.controller.owner+
-        '. This is a display only, not a switching control.',
-      'Secondary',s.secondary.overall,s.secondary.tooltips.overall
-    ),
-    switchRow(
-      'NginX Proxy Manager','Mini PC',s.primary.npm,s.primary.tooltips.npm,
-      npmOwner,
-      'NPM ownership: '+npmOwner+
-        '. No selection means component ownership is not recorded.',
-      'NAS',s.secondary.npm,s.secondary.tooltips.npm
-    ),
-    switchRow(
-      'Home Assistant','Mini PC',s.primary.ha,s.primary.tooltips.ha,
-      haOwner,
-      'Home Assistant ownership: '+haOwner+
-        '. No selection means component ownership is not recorded.',
-      'NAS',s.secondary.ha,s.secondary.tooltips.ha
-    )
-  );
-}
-async function refresh(){
-  try{
-    const r=await fetch('/api/status',{cache:'no-store'});
-    if(!r.ok)throw new Error('HTTP '+r.status);
-    const d=await r.json();
-    document.getElementById('state').textContent=d.controller.state;
-    document.getElementById('owner').textContent=d.controller.owner;
-    document.getElementById('updated').textContent=d.controller.updated_at||'—';
-    document.getElementById('monitor').textContent=d.monitor;
-    document.getElementById('monitor').className='status';
-    renderSwitchboard(d);
-    renderList('infrastructure',d.infrastructure);
-    const events=document.getElementById('events');
-    events.replaceChildren();
-    if(d.events.length){
-      d.events.forEach(e=>{
-        const p=document.createElement('p');
-        p.textContent=[e.timestamp,e.event,e.state,e.active_owner,e.reason]
-          .filter(Boolean).join(' · ');
-        events.append(p);
-      });
-    }else events.textContent='No controller events available';
-    document.getElementById('refreshed').textContent=
-      'Last refreshed: '+new Date(d.generated_at).toLocaleString();
-  }catch(e){
-    document.getElementById('refreshed').textContent=
-      'Unable to retrieve status: '+e.message;
-  }
-}
-refresh();setInterval(refresh,10000);
-</script>
-</body>
-</html>
-"""
+CONTENT_SECURITY_POLICY = (
+    "default-src 'none'; "
+    "script-src 'self'; "
+    "style-src 'self'; "
+    "connect-src 'self'; "
+    "img-src 'self' data:; "
+    "base-uri 'none'; "
+    "form-action 'none'; "
+    "frame-ancestors 'none'"
+)
 
 
 def read_config():
     config = json.loads(CONFIG.read_text())
     required = {
-        "interface", "gateway", "targets",
+        "interface", "gateway", "targets", "services",
         "ha_http_port", "probe_timeout_seconds",
     }
     missing = required - set(config)
     if missing:
         raise ValueError("Missing config keys: " + ", ".join(sorted(missing)))
     return config
+
+
+def interface_state(interface):
+    try:
+        return (
+            "HEALTHY"
+            if Path(f"/sys/class/net/{interface}/operstate")
+            .read_text().strip() == "up"
+            else "UNHEALTHY"
+        )
+    except OSError:
+        return "UNKNOWN"
 
 
 def ping(address):
@@ -281,6 +91,221 @@ def http_probe(address, port, timeout):
             return response.status == 200
     except (urllib.error.URLError, TimeoutError, OSError):
         return False
+
+
+def service_specs(config):
+    services = config.get("services")
+    if not isinstance(services, list) or not services:
+        raise ValueError(
+            "config.services must be a non-empty list; "
+            "regenerate the monitor configuration"
+        )
+    return services
+
+
+def probe_value(spec, timeout):
+    """Run a generic probe. Returns True, False, or None for unsupported input."""
+    if not isinstance(spec, dict):
+        return None
+
+    kind = spec.get("type")
+
+    try:
+        if kind == "http":
+            address = spec["address"]
+            port = spec["port"]
+            if (
+                not isinstance(address, str)
+                or isinstance(port, bool)
+                or not isinstance(port, int)
+            ):
+                return None
+            return http_probe(address, port, timeout)
+
+        if kind == "tcp":
+            address = spec["address"]
+            port = spec["port"]
+            if (
+                not isinstance(address, str)
+                or isinstance(port, bool)
+                or not isinstance(port, int)
+            ):
+                return None
+            with socket.create_connection((address, port), timeout=timeout):
+                return True
+
+        if kind == "dns":
+            name = spec["name"]
+            if not isinstance(name, str) or not name.strip():
+                return None
+
+            getent = shutil.which("getent")
+            if not getent:
+                return None
+
+            result = subprocess.run(
+                [getent, "hosts", name],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=timeout,
+            )
+            if result.returncode != 0:
+                return False
+
+            expect = spec.get("expect")
+            if isinstance(expect, str) and expect:
+                addresses = [
+                    line.split()[0]
+                    for line in result.stdout.splitlines()
+                    if line.split()
+                ]
+                return expect in addresses
+
+            return True
+
+    except (KeyError, OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+
+    return None
+
+
+def describe_probe(spec):
+    if not isinstance(spec, dict):
+        return "invalid probe"
+
+    kind = spec.get("type")
+    if kind == "http":
+        return (
+            f"HTTP {spec.get('address')}:{spec.get('port')}"
+            f"{spec.get('path', '/')}"
+        )
+    if kind == "tcp":
+        return f"TCP {spec.get('address')}:{spec.get('port')}"
+    if kind == "dns":
+        return f"DNS {spec.get('name')}"
+    return "unsupported probe"
+
+
+def build_service_rows(services, results, components):
+    rows = []
+
+    for service in services:
+        if not isinstance(service, dict):
+            continue
+
+        service_id = service.get("id")
+        if not isinstance(service_id, str) or not service_id:
+            continue
+
+        row = {
+            "id": service_id,
+            "label": service.get("label") or service_id,
+        }
+
+        for side in ("primary", "secondary"):
+            side_spec = service.get(side)
+            probe = (
+                side_spec.get("probe")
+                if isinstance(side_spec, dict)
+                else None
+            )
+            if not isinstance(probe, dict):
+                row[side] = None
+                continue
+
+            status = health(
+                results.get(f"service:{service_id}:{side}")
+            )
+            row[side] = {
+                "label": side_spec.get("label") or side.title(),
+                "health": status,
+                "detail": f"{describe_probe(probe)}: {status}",
+            }
+
+        component = service.get("component")
+        if isinstance(component, str) and component:
+            owner = components.get(component, {}).get("active_owner")
+            row["ownership"] = {
+                "owner": owner,
+                "note": (
+                    f"{row['label']} ownership: {owner or 'UNKNOWN'}. "
+                    "No selection means component ownership is not recorded."
+                ),
+            }
+
+        rows.append(row)
+
+    return rows
+
+
+def build_host_row(services, results, controller_data):
+    primary_checks = [
+        ("Proxmox", results.get("host:proxmox")),
+        ("Primary HAOS", results.get("host:primary_ha")),
+    ]
+    secondary_checks = [
+        ("NAS", results.get("host:nas")),
+        ("Standby HAOS", results.get("host:standby_ha")),
+    ]
+
+    for service in services:
+        if not isinstance(service, dict) or not service.get("component"):
+            continue
+        service_id = service.get("id")
+        if not isinstance(service_id, str) or not service_id:
+            continue
+        label = service.get("label") or service_id
+        for side, checks in (
+            ("primary", primary_checks),
+            ("secondary", secondary_checks),
+        ):
+            side_spec = service.get(side)
+            if (
+                isinstance(side_spec, dict)
+                and isinstance(side_spec.get("probe"), dict)
+            ):
+                checks.append(
+                    (label, results.get(f"service:{service_id}:{side}"))
+                )
+
+    def summarise(checks):
+        return "; ".join(
+            f"{label}={health(value)}" for label, value in checks
+        )
+
+    primary = aggregate_health(
+        *(health(value) for _, value in primary_checks)
+    )
+    secondary = aggregate_health(
+        *(health(value) for _, value in secondary_checks)
+    )
+
+    owner = str(controller_data.get("owner", "UNKNOWN")).lower()
+    if owner not in {"primary", "secondary"}:
+        owner = None
+
+    return {
+        "id": "host",
+        "label": "Host switch",
+        "primary": {
+            "label": "Primary",
+            "health": primary,
+            "detail": summarise(primary_checks),
+        },
+        "secondary": {
+            "label": "Secondary",
+            "health": secondary,
+            "detail": summarise(secondary_checks),
+        },
+        "ownership": {
+            "owner": owner,
+            "note": (
+                f"Recorded overall controller ownership: {owner or 'UNKNOWN'}. "
+                "This is a display only, not a switching control."
+            ),
+        },
+    }
 
 
 def health(value):
@@ -404,146 +429,74 @@ def recent_events(limit=10):
 def collect_status():
     config = read_config()
     targets = config["targets"]
+    services = service_specs(config)
+    timeout = config["probe_timeout_seconds"]
 
     interface = config["interface"]
-    try:
-        interface_state = (
-            "HEALTHY"
-            if Path(f"/sys/class/net/{interface}/operstate")
-            .read_text().strip() == "up"
-            else "UNHEALTHY"
-        )
-    except OSError:
-        interface_state = "UNKNOWN"
+    interface_status = interface_state(interface)
 
-    gateway = ping(config["gateway"]) if interface_state == "HEALTHY" else None
+    gateway = (
+        ping(config["gateway"])
+        if interface_status == "HEALTHY"
+        else None
+    )
+
+    jobs = {
+        "host:proxmox": lambda: ping(targets["proxmox"]),
+        "host:primary_ha": lambda: ping(targets["primary_ha"]),
+        "host:nas": lambda: ping(targets["nas"]),
+        "host:standby_ha": lambda: ping(targets["standby_ha"]),
+    }
+
+    for service in services:
+        if not isinstance(service, dict):
+            continue
+        service_id = service.get("id")
+        if not isinstance(service_id, str) or not service_id:
+            continue
+
+        for side in ("primary", "secondary"):
+            side_spec = service.get(side)
+            probe = (
+                side_spec.get("probe")
+                if isinstance(side_spec, dict)
+                else None
+            )
+            if not isinstance(probe, dict):
+                continue
+            jobs[f"service:{service_id}:{side}"] = (
+                lambda spec=probe: probe_value(spec, timeout)
+            )
 
     if gateway is True:
-        jobs = {
-            "proxmox": lambda: ping(targets["proxmox"]),
-            "primary_ha_host": lambda: ping(targets["primary_ha"]),
-            "primary_ha_http": lambda: http_probe(
-                targets["primary_ha"], config["ha_http_port"],
-                config["probe_timeout_seconds"],
-            ),
-            "nas": lambda: ping(targets["nas"]),
-            "standby_ha_host": lambda: ping(targets["standby_ha"]),
-            "standby_ha_http": lambda: http_probe(
-                targets["standby_ha"], config["ha_http_port"],
-                config["probe_timeout_seconds"],
-            ),
-            "primary_npm_http": lambda: http_probe(
-                targets.get("primary_npm", "10.0.10.21"), 81,
-                config["probe_timeout_seconds"],
-            ),
-            "secondary_npm_http": lambda: http_probe(
-                targets.get("secondary_npm", "10.0.10.31"), 81,
-                config["probe_timeout_seconds"],
-            ),
-        }
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-            futures = {name: pool.submit(fn) for name, fn in jobs.items()}
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=len(jobs)
+        ) as pool:
+            futures = {
+                name: pool.submit(job) for name, job in jobs.items()
+            }
             results = {}
             for name, future in futures.items():
                 try:
-                    results[name] = health(future.result())
+                    results[name] = future.result()
                 except Exception:
-                    results[name] = "UNKNOWN"
+                    results[name] = None
     else:
-        results = {
-            name: "UNKNOWN" for name in (
-                "proxmox", "primary_ha_host", "primary_ha_http",
-                "nas", "standby_ha_host", "standby_ha_http",
-                "primary_npm_http", "secondary_npm_http",
-            )
-        }
+        results = {name: None for name in jobs}
 
     controller_data, events = controller_snapshot()
-
-    primary_host = aggregate_health(
-        results["proxmox"], results["primary_ha_host"]
-    )
-    secondary_host = aggregate_health(
-        results["nas"], results["standby_ha_host"]
-    )
-    primary_ha = aggregate_health(
-        results["primary_ha_host"], results["primary_ha_http"]
-    )
-    secondary_ha = aggregate_health(
-        results["standby_ha_host"], results["standby_ha_http"]
-    )
-
-    primary_overall = aggregate_health(
-        primary_host, results["primary_npm_http"], primary_ha
-    )
-    secondary_overall = aggregate_health(
-        secondary_host, results["secondary_npm_http"], secondary_ha
-    )
-
-    switchboard = {
-        "primary": {
-            "overall": primary_overall,
-            "npm": results["primary_npm_http"],
-            "ha": primary_ha,
-            "tooltips": {
-                "overall": (
-                    f"Mini PC side AND: Proxmox ping={results['proxmox']}; "
-                    f"primary HAOS ping={results['primary_ha_host']}; "
-                    f"NPM HTTP :81={results['primary_npm_http']}; "
-                    f"Home Assistant HTTP={results['primary_ha_http']}"
-                ),
-                "npm": (
-                    f"Primary NPM at "
-                    f"{targets.get('primary_npm', '10.0.10.21')}:81 "
-                    f"HTTP probe: {results['primary_npm_http']}"
-                ),
-                "ha": (
-                    f"Primary HAOS ping={results['primary_ha_host']}; "
-                    f"Home Assistant HTTP={results['primary_ha_http']}"
-                ),
-            },
-        },
-        "secondary": {
-            "overall": secondary_overall,
-            "npm": results["secondary_npm_http"],
-            "ha": secondary_ha,
-            "tooltips": {
-                "overall": (
-                    f"NAS side AND: NAS ping={results['nas']}; "
-                    f"secondary HAOS ping={results['standby_ha_host']}; "
-                    f"NPM HTTP :81={results['secondary_npm_http']}; "
-                    f"Home Assistant HTTP={results['standby_ha_http']}"
-                ),
-                "npm": (
-                    f"Secondary NPM at "
-                    f"{targets.get('secondary_npm', '10.0.10.31')}:81 "
-                    f"HTTP probe: {results['secondary_npm_http']}"
-                ),
-                "ha": (
-                    f"Secondary HAOS ping={results['standby_ha_host']}; "
-                    f"Home Assistant HTTP={results['standby_ha_http']}"
-                ),
-            },
-        },
-    }
+    components = controller_data.get("components", {})
 
     return {
-        "switchboard": switchboard,
+        "services": [
+            build_host_row(services, results, controller_data),
+            *build_service_rows(services, results, components),
+        ],
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "controller": controller_data,
         "monitor": monitor_status(),
-        "primary": {
-            "Proxmox host": results["proxmox"],
-            "HAOS host": results["primary_ha_host"],
-            "Home Assistant HTTP": results["primary_ha_http"],
-        },
-        "secondary": {
-            "NAS host": results["nas"],
-            "HAOS host": results["standby_ha_host"],
-            "Home Assistant HTTP": results["standby_ha_http"],
-        },
         "infrastructure": {
-            f"Pi interface ({interface})": interface_state,
+            f"Pi interface ({interface})": interface_status,
             f"Gateway ({config['gateway']})": health(gateway),
             "HA VIP ownership": "NOT VERIFIED",
             "Radio ownership": "NOT VERIFIED",
@@ -557,39 +510,49 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "HAResilienceDashboard/1.0"
 
     def do_GET(self):
-        if self.path == "/":
-            body = PAGE.encode()
-            content_type = "text/html; charset=utf-8"
-        elif self.path == "/api/status":
-            try:
-                body = json.dumps(
-                    collect_status(), separators=(",", ":")
-                ).encode()
-            except Exception:
-                logging.exception("Status collection failed")
-                body = json.dumps({
-                    "error": "Status collection failed",
-                    "mode": "READ_ONLY",
-                }).encode()
-                self.send_response(503)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            content_type = "application/json"
-        else:
+        path = self.path.split("?", 1)[0]
+
+        if path == "/api/status":
+            self.send_status()
+            return
+
+        route = STATIC_ROUTES.get(path)
+        if route is None:
             self.send_error(404)
             return
 
-        self.send_response(200)
+        filename, content_type = route
+        try:
+            body = (DASHBOARD_DIR / filename).read_bytes()
+        except OSError:
+            logging.exception("Dashboard asset unavailable: %s", filename)
+            self.send_error(503, "Dashboard asset unavailable")
+            return
+
+        self.respond(200, content_type, body)
+
+    def send_status(self):
+        try:
+            body = json.dumps(
+                collect_status(), separators=(",", ":")
+            ).encode()
+        except Exception:
+            logging.exception("Status collection failed")
+            body = json.dumps({
+                "error": "Status collection failed",
+                "mode": "READ_ONLY",
+            }).encode()
+            self.respond(503, "application/json", body)
+            return
+
+        self.respond(200, "application/json", body)
+
+    def respond(self, status, content_type, body):
+        self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy",
-                         "default-src 'self'; script-src 'unsafe-inline'; "
-                         "style-src 'unsafe-inline'")
+        self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

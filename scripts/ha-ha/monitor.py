@@ -3,6 +3,8 @@
 import concurrent.futures
 import json
 import logging
+import shutil
+import socket
 import subprocess
 import time
 import urllib.request
@@ -18,14 +20,21 @@ FAILBACK_SECONDS = CONFIG["failback_stability_seconds"]
 INTERFACE = CONFIG["interface"]
 GATEWAY = CONFIG["gateway"]
 TARGETS = CONFIG["targets"]
-HTTP_PORT = CONFIG["ha_http_port"]
 TIMEOUT = CONFIG["probe_timeout_seconds"]
+
+SERVICES = CONFIG.get("services")
+if not isinstance(SERVICES, list) or not SERVICES:
+    raise SystemExit(
+        "config.services must be a non-empty list; "
+        "regenerate /opt/ha-ha/config.json"
+    )
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
 )
+
 
 class HealthTracker:
     def __init__(self, name):
@@ -77,12 +86,14 @@ class HealthTracker:
                 self.name,
             )
 
+
 def interface_up():
     try:
         state = Path(f"/sys/class/net/{INTERFACE}/operstate").read_text().strip()
         return state == "up"
     except OSError:
         return False
+
 
 def ping(address):
     try:
@@ -96,8 +107,9 @@ def ping(address):
     except (OSError, subprocess.TimeoutExpired):
         return False
 
-def http_healthy(address):
-    url = f"http://{address}:{HTTP_PORT}/"
+
+def http_healthy(spec):
+    url = f"http://{spec['address']}:{spec['port']}{spec.get('path', '/')}"
     request = urllib.request.Request(
         url,
         headers={"User-Agent": "ha-ha-observer/1.0"},
@@ -109,17 +121,104 @@ def http_healthy(address):
     except (urllib.error.URLError, TimeoutError, OSError):
         return False
 
-trackers = {
-    "proxmox": HealthTracker("Proxmox host"),
-    "primary_ha_host": HealthTracker("Primary HAOS host"),
-    "primary_ha_http": HealthTracker("Primary Home Assistant HTTP"),
-    "nas": HealthTracker("NAS host"),
-    "standby_ha_host": HealthTracker("Standby HAOS host"),
-    "standby_ha_http": HealthTracker("Standby Home Assistant HTTP"),
+
+def tcp_healthy(spec):
+    with socket.create_connection(
+        (spec["address"], spec["port"]), timeout=TIMEOUT
+    ):
+        return True
+
+
+def dns_healthy(spec):
+    getent = shutil.which("getent")
+    if not getent:
+        return None
+
+    result = subprocess.run(
+        [getent, "hosts", spec["name"]],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        timeout=TIMEOUT,
+    )
+    if result.returncode != 0:
+        return False
+
+    expect = spec.get("expect")
+    if isinstance(expect, str) and expect:
+        addresses = [
+            line.split()[0]
+            for line in result.stdout.splitlines()
+            if line.split()
+        ]
+        return expect in addresses
+
+    return True
+
+
+PROBES = {
+    "http": http_healthy,
+    "tcp": tcp_healthy,
+    "dns": dns_healthy,
 }
+
+
+def run_probe(spec):
+    if not isinstance(spec, dict):
+        return None
+
+    probe = PROBES.get(spec.get("type"))
+    if probe is None:
+        return None
+
+    try:
+        return probe(spec)
+    except (
+        KeyError, OSError, TypeError,
+        subprocess.TimeoutExpired, ValueError,
+    ):
+        return False
+
+
+trackers = {
+    "host:proxmox": HealthTracker("Proxmox host"),
+    "host:primary_ha": HealthTracker("Primary HAOS host"),
+    "host:nas": HealthTracker("NAS host"),
+    "host:standby_ha": HealthTracker("Standby HAOS host"),
+}
+
+ha_service_id = None
+
+for service in SERVICES:
+    if not isinstance(service, dict):
+        continue
+
+    service_id = service.get("id")
+    if not isinstance(service_id, str) or not service_id:
+        continue
+
+    if service.get("component") == "home_assistant":
+        ha_service_id = service_id
+
+    label = service.get("label") or service_id
+    for side in ("primary", "secondary"):
+        side_spec = service.get(side)
+        if (
+            not isinstance(side_spec, dict)
+            or not isinstance(side_spec.get("probe"), dict)
+        ):
+            continue
+        trackers[f"service:{service_id}:{side}"] = HealthTracker(
+            f"{label} ({side_spec.get('label') or side.title()})"
+        )
 
 logging.info("Observation-only HA monitor starting")
 logging.info("Monitoring interval: %ss", INTERVAL)
+logging.info(
+    "Monitoring %s hosts and %s services",
+    4,
+    len(SERVICES),
+)
 logging.info("No failover, fencing, radio or VM-control actions are enabled")
 
 proxmox_stable_since = None
@@ -152,18 +251,37 @@ while True:
         network_was_available = True
 
         jobs = {
-            "proxmox": (ping, TARGETS["proxmox"]),
-            "primary_ha_host": (ping, TARGETS["primary_ha"]),
-            "primary_ha_http": (http_healthy, TARGETS["primary_ha"]),
-            "nas": (ping, TARGETS["nas"]),
-            "standby_ha_host": (ping, TARGETS["standby_ha"]),
-            "standby_ha_http": (http_healthy, TARGETS["standby_ha"]),
+            "host:proxmox": (ping, TARGETS["proxmox"]),
+            "host:primary_ha": (ping, TARGETS["primary_ha"]),
+            "host:nas": (ping, TARGETS["nas"]),
+            "host:standby_ha": (ping, TARGETS["standby_ha"]),
         }
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        for service in SERVICES:
+            if not isinstance(service, dict):
+                continue
+
+            service_id = service.get("id")
+            if not isinstance(service_id, str) or not service_id:
+                continue
+
+            for side in ("primary", "secondary"):
+                side_spec = service.get(side)
+                probe = (
+                    side_spec.get("probe")
+                    if isinstance(side_spec, dict)
+                    else None
+                )
+                if not isinstance(probe, dict):
+                    continue
+                jobs[f"service:{service_id}:{side}"] = (run_probe, probe)
+
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=len(jobs)
+        ) as pool:
             futures = {
-                name: pool.submit(function, address)
-                for name, (function, address) in jobs.items()
+                name: pool.submit(function, argument)
+                for name, (function, argument) in jobs.items()
             }
 
             results = {
@@ -176,10 +294,13 @@ while True:
 
         # Failback stability uses raw results, not debounced health states.
         # Any failed primary probe resets the 300-second stability timer.
-        primary_healthy = all(
-            results[name]
-            for name in ("proxmox", "primary_ha_host", "primary_ha_http")
-        )
+        primary_checks = ["host:proxmox", "host:primary_ha"]
+        if ha_service_id:
+            ha_key = f"service:{ha_service_id}:primary"
+            if ha_key in results:
+                primary_checks.append(ha_key)
+
+        primary_healthy = all(results.get(name) for name in primary_checks)
 
         if primary_healthy:
             if proxmox_stable_since is None:

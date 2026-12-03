@@ -28,6 +28,8 @@ LAN: `192.0.2.0/24`
 
 The HA virtual IP is intended to exist inside the active HAOS guest, not on either hypervisor.
 
+The two Nginx Proxy Manager endpoints are configured separately as `endpoints.primary_npm` and `endpoints.secondary_npm`. The example values are `192.0.2.21` and `192.0.2.31`. Set them to the actual NPM addresses; they may be the Proxmox and NAS host addresses or separate service addresses.
+
 Original client source addresses should be preserved. The design does not rely on SNAT or DNAT to access the radio server.
 
 ## 3. Primary HA host
@@ -159,10 +161,23 @@ Configuration:
 It monitors:
 - The local network interface.
 - The gateway.
-- Proxmox.
-- Primary HAOS host reachability and HTTP availability.
-- NAS.
-- Standby HAOS host reachability and HTTP availability.
+- Proxmox and the NAS.
+- Primary and standby HAOS host reachability.
+- A configurable list of services, each with a primary and secondary side.
+
+The service list is data-driven. Each side declares a probe of type `http`, `tcp` or `dns`:
+
+| Service | Primary probe | Secondary probe |
+|---|---|---|
+| NginX Proxy Manager | HTTP on Proxmox port 81 | HTTP on NAS port 81 |
+| Home Assistant | HTTP on primary HAOS port 8123 | HTTP on standby HAOS port 8123 |
+| Inadyn | DNS resolution of `bonitoes.ddns.net` | Not independently probed |
+
+A `dns` probe can optionally include an `expect` address; when present, the record must resolve to that address. Without it, successful resolution is treated as healthy.
+
+The `services` list is required and must be non-empty. There is no built-in fallback: a configuration without services is rejected rather than silently monitoring less than intended.
+
+Inadyn runs as an LXC on Proxmox and as a Docker container on the NAS. Both instances use the same no-ip.com configuration and maintain the same `bonitoes.ddns.net` record, and they do not listen on a port. The monitor therefore performs one shared DNS check rather than pretending to distinguish the two instances. This verifies the observable result of the service; it does not prove that either daemon is running when the record is unchanged. For independent per-instance health, give each instance its own DDNS record or a small HTTP/TCP health endpoint and split the service into two probed sides. A `tcp` or `http` probe can be substituted in configuration if a management endpoint is added later.
 
 Current configuration includes:
 - 5-second monitoring interval.
@@ -186,6 +201,14 @@ The monitor runs as the systemd service `ha-ha-monitor.service`.
 - The service is enabled at boot and configured to restart on failure.
 
 The service was observed running, and all six monitored targets transitioned to HEALTHY during the deployment check on 1 December 2026. This confirms monitoring operation only; it does not validate failover or fencing.
+
+The dashboard runs as `ha-ha-web.service`:
+
+- Unit source: `systemd/ha-ha/ha-ha-web.service`.
+- Runtime script: `/opt/ha-ha/web.py`.
+- Static assets: `scripts/ha-ha/dashboard/` deployed as `/opt/ha-ha/dashboard/`.
+- The page loads only same-origin HTML, CSS and ES modules. The Content-Security-Policy disallows inline scripts and styles.
+- `POST` is rejected with HTTP 405; the service cannot switch or control infrastructure.
 
 Useful operational commands:
 

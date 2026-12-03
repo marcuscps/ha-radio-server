@@ -12,5 +12,60 @@
     "standby_ha": "{{addresses.standby_ha}}"
   },
   "ha_http_port": {{ports.ha_http}},
-  "probe_timeout_seconds": 3
+  "probe_timeout_seconds": 3,
+  "services": [
+    {
+      "id": "nginx_proxy_manager",
+      "label": "NginX Proxy Manager",
+      "component": "nginx_proxy_manager",
+      "primary": {
+        "label": "Primary",
+        "probe": {
+          "type": "http",
+          "address": "{{endpoints.primary_npm}}",
+          "port": {{ports.npm_http}}
+        }
+      },
+      "secondary": {
+        "label": "Secondary",
+        "probe": {
+          "type": "http",
+          "address": "{{endpoints.secondary_npm}}",
+          "port": {{ports.npm_http}}
+        }
+      }
+    },
+    {
+      "id": "home_assistant",
+      "label": "Home Assistant",
+      "component": "home_assistant",
+      "primary": {
+        "label": "Primary",
+        "probe": {
+          "type": "http",
+          "address": "{{addresses.primary_ha}}",
+          "port": {{ports.ha_http}}
+        }
+      },
+      "secondary": {
+        "label": "Secondary",
+        "probe": {
+          "type": "http",
+          "address": "{{addresses.standby_ha}}",
+          "port": {{ports.ha_http}}
+        }
+      }
+    },
+    {
+      "id": "inadyn",
+      "label": "Inadyn DDNS",
+      "primary": {
+        "label": "Shared record",
+        "probe": {
+          "type": "dns",
+          "name": "{{names.inadyn}}"
+        }
+      }
+    }
+  ]
 }

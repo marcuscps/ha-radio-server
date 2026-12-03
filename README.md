@@ -23,7 +23,8 @@ See [STATUS.md](STATUS.md) for the verified state and outstanding work.
 
 | Path | Purpose |
 |---|---|
-| `scripts/ha-ha/` | HA health monitoring |
+| `scripts/ha-ha/` | HA health monitoring and resilience controller |
+| `scripts/ha-ha/dashboard/` | Static dashboard assets (HTML, CSS, ES modules) |
 | `scripts/radio-server/` | Radio ownership and recovery scripts |
 | `scripts/config/` | Configuration generator |
 | `config/DEFS.example.json` | Safe example definitions |
@@ -37,11 +38,13 @@ See [STATUS.md](STATUS.md) for the verified state and outstanding work.
 
 ## Configuration generation
 
-Copy `config/DEFS.example.json` to `config/DEFS.json` and replace the example values with your actual network addresses, radio ports and USB serial device paths.
+Copy `config/DEFS.example.json` to `config/DEFS.json` and replace the example values with your actual network addresses, service endpoints, radio ports, USB serial device paths and the shared Inadyn DDNS name.
 
 Generate configurations with `python3 scripts/config/generate.py`.
 
-The generator validates definitions and writes five files under `config/generated/`. It refuses example serial paths and will not overwrite existing output. It does not install, deploy, apply or restart anything. Review generated files before any separately authorised deployment.
+The generator validates definitions and writes five files under `config/generated/`. It refuses example serial paths and hostnames and will not overwrite existing output. It does not install, deploy, apply or restart anything. Review generated files before any separately authorised deployment.
+
+The generated HA monitor configuration contains a `services` list. A service may define a `primary` side, a `secondary` side, or only one of them, each with a probe of type `http`, `tcp` or `dns`. The repository template defines Nginx Proxy Manager, Home Assistant and a single shared Inadyn DDNS check; edit the generated configuration if your environment exposes different endpoints. A missing or empty `services` list is a configuration error: the monitor and dashboard do not fall back to a built-in service set.
 
 The local definitions file and generated output are excluded from Git.
 

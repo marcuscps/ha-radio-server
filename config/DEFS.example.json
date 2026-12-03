@@ -11,13 +11,21 @@
     "nas": "192.0.2.30",
     "standby_ha": "192.0.2.34"
   },
+  "endpoints": {
+    "primary_npm": "192.0.2.21",
+    "secondary_npm": "192.0.2.31"
+  },
   "ports": {
     "ha_http": 8123,
+    "npm_http": 81,
     "skyconnect": 6638,
     "zbt1": 6639
   },
   "devices": {
     "skyconnect": "/dev/serial/by-id/REPLACE_WITH_SKYCONNECT_DEVICE_ID",
     "zbt1": "/dev/serial/by-id/REPLACE_WITH_ZBT1_DEVICE_ID"
+  },
+  "names": {
+    "inadyn": "REPLACE_WITH_INADYN_DDNS_NAME"
   }
 }

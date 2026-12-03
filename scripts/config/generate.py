@@ -22,14 +22,19 @@ TEMPLATES = {
 }
 
 EXPECTED_KEYS = {
-    "root": {"network", "addresses", "ports", "devices"},
+    "root": {
+        "network", "addresses", "endpoints",
+        "ports", "devices", "names",
+    },
     "network": {"interface"},
     "addresses": {
         "gateway", "radio_server", "ha_vip", "proxmox",
         "primary_ha", "nas", "standby_ha"
     },
-    "ports": {"ha_http", "skyconnect", "zbt1"},
+    "endpoints": {"primary_npm", "secondary_npm"},
+    "ports": {"ha_http", "npm_http", "skyconnect", "zbt1"},
     "devices": {"skyconnect", "zbt1"},
+    "names": {"inadyn"},
 }
 
 PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}")
@@ -41,9 +46,14 @@ def fail(message):
 
 def validate(defs):
     if not isinstance(defs, dict) or set(defs) != EXPECTED_KEYS["root"]:
-        fail("Definitions must contain exactly: network, addresses, ports, devices")
+        fail(
+            "Definitions must contain exactly: "
+            "network, addresses, endpoints, ports, devices, names"
+        )
 
-    for section in ("network", "addresses", "ports", "devices"):
+    for section in (
+        "network", "addresses", "endpoints", "ports", "devices", "names",
+    ):
         value = defs[section]
         if not isinstance(value, dict) or set(value) != EXPECTED_KEYS[section]:
             fail(f"Invalid keys in definitions section: {section}")
@@ -64,6 +74,14 @@ def validate(defs):
     if len(set(parsed_addresses.values())) != len(parsed_addresses):
         fail("All configured IPv4 addresses must be unique; an address is duplicated")
 
+    for name, value in defs["endpoints"].items():
+        if not isinstance(value, str):
+            fail(f"endpoints.{name} must be an IPv4 address string")
+        try:
+            ipaddress.IPv4Address(value)
+        except ipaddress.AddressValueError:
+            fail(f"endpoints.{name} is not a valid IPv4 address: {value}")
+
     for name, value in defs["ports"].items():
         if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
             fail(f"ports.{name} must be an integer between 1 and 65535")
@@ -81,6 +99,17 @@ def validate(defs):
             fail(f"devices.{name} contains characters unsafe for ser2net configuration")
     if len(set(defs["devices"].values())) != len(defs["devices"]):
         fail("The two serial device paths must be different")
+
+    for name, value in defs["names"].items():
+        if not isinstance(value, str) or not value.strip():
+            fail(f"names.{name} must be a non-empty hostname")
+        if "REPLACE_WITH_" in value:
+            fail(f"names.{name} is still an example placeholder")
+        if ".." in value or not re.fullmatch(
+            r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?",
+            value,
+        ):
+            fail(f"names.{name} is not a valid hostname: {value}")
 
 
 def values_for(defs):
