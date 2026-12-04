@@ -57,6 +57,10 @@ h2 {
   border-bottom: 0;
 }
 
+.switch-row.host-row {
+  border-bottom: 4px double #526170;
+}
+
 .switch-header {
   padding-top: 0;
   color: #aab7c4;

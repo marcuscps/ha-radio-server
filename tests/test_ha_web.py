@@ -312,7 +312,7 @@ class DashboardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             web.expected_stopped_hosts(config)
 
-    def test_host_row_marks_expected_stopped_side_as_standby(self):
+    def test_host_row_treats_expected_stopped_side_as_healthy(self):
         services = [
             {
                 "id": "home_assistant",
@@ -354,8 +354,51 @@ class DashboardTests(unittest.TestCase):
         )
 
         self.assertEqual(row["primary"]["health"], "HEALTHY")
-        self.assertEqual(row["secondary"]["health"], "STANDBY")
+        self.assertEqual(row["secondary"]["health"], "HEALTHY")
         self.assertIn("Standby HAOS=STANDBY", row["secondary"]["detail"])
+        self.assertIn("Home Assistant=STANDBY", row["secondary"]["detail"])
+
+    def test_host_row_keeps_indeterminate_side_unknown(self):
+        services = [
+            {
+                "id": "home_assistant",
+                "label": "Home Assistant",
+                "component": "home_assistant",
+                "secondary": {
+                    "label": "Secondary",
+                    "expected_state": "stopped",
+                    "probe": {
+                        "type": "http",
+                        "address": "192.0.2.34",
+                        "port": 8123,
+                    },
+                },
+            }
+        ]
+        results = {
+            "host:proxmox": True,
+            "host:primary_ha": True,
+            "host:nas": True,
+            "host:standby_ha": None,
+            "service:home_assistant:secondary": None,
+        }
+
+        row = web.build_host_row(
+            services,
+            results,
+            {"owner": "PRIMARY"},
+            {"standby_ha"},
+        )
+
+        self.assertEqual(row["secondary"]["health"], "UNKNOWN")
+
+    def test_host_row_uses_double_separator(self):
+        scripts = (DASHBOARD / "ui.js").read_text()
+        styles = (DASHBOARD / "styles.css").read_text()
+
+        self.assertIn('service.id === "host"', scripts)
+        self.assertIn(".switch-row.host-row", styles)
+        self.assertIn("double", styles)
 
     def test_host_row_aggregates_component_services(self):
         services = [

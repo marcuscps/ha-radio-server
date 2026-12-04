@@ -78,6 +78,7 @@ function renderServices(container, services) {
   container.replaceChildren(header);
   for (const service of services) {
     const row = element("div", "switch-row");
+    if (service.id === "host") row.classList.add("host-row");
     row.setAttribute("role", "row");
     row.append(
       element("div", "switch-label", service.label),

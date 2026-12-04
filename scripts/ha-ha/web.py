@@ -387,10 +387,10 @@ def build_host_row(services, results, controller_data, stopped_hosts=()):
         )
 
     primary = aggregate_health(
-        *(health(value, stopped) for _, value, stopped in primary_checks)
+        *(host_health(value, stopped) for _, value, stopped in primary_checks)
     )
     secondary = aggregate_health(
-        *(health(value, stopped) for _, value, stopped in secondary_checks)
+        *(host_health(value, stopped) for _, value, stopped in secondary_checks)
     )
 
     owner = str(controller_data.get("owner", "UNKNOWN")).lower()
@@ -426,6 +426,12 @@ def health(value, expected_stopped=False):
     if value is False:
         return "STANDBY" if expected_stopped else "UNHEALTHY"
     return "UNKNOWN"
+
+
+def host_health(value, expected_stopped=False):
+    """Host summary health: an expected standby is a satisfied state."""
+    state = health(value, expected_stopped)
+    return "HEALTHY" if state == "STANDBY" else state
 
 
 def aggregate_health(*values):
