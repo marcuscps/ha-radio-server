@@ -13,7 +13,8 @@
   },
   "endpoints": {
     "primary_npm": "192.0.2.21",
-    "secondary_npm": "192.0.2.31"
+    "secondary_npm": "192.0.2.31",
+    "dashboard_clients": "192.0.2.0/24"
   },
   "ports": {
     "ha_http": 8123,

@@ -68,6 +68,29 @@ class DefinitionsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             generate.validate(definitions)
 
+    def test_dashboard_clients_are_optional(self):
+        definitions = self.valid_definitions()
+        del definitions["endpoints"]["dashboard_clients"]
+
+        generate.validate(definitions)
+
+    def test_dashboard_clients_accepts_addresses_and_networks(self):
+        definitions = self.valid_definitions()
+        definitions["endpoints"]["dashboard_clients"] = (
+            "192.0.2.21, 192.0.2.0/24"
+        )
+
+        generate.validate(definitions)
+
+    def test_dashboard_clients_rejects_invalid_network(self):
+        definitions = self.valid_definitions()
+        definitions["endpoints"]["dashboard_clients"] = (
+            "192.0.2.21, not-a-network"
+        )
+
+        with self.assertRaises(ValueError):
+            generate.validate(definitions)
+
     def test_ser2net_template_uses_full_device_paths(self):
         definitions = self.valid_definitions()
         values = generate.values_for(definitions)
@@ -97,8 +120,7 @@ class DefinitionsTests(unittest.TestCase):
         ).read_text()
         nft = generate.render(nft_source, values, "ha-dashboard.nft")
 
-        self.assertIn("192.0.2.21", nft)
-        self.assertIn("192.0.2.31", nft)
+        self.assertIn("192.0.2.0/24", nft)
         self.assertNotIn("{{", nft)
 
         unit_source = (
@@ -108,6 +130,37 @@ class DefinitionsTests(unittest.TestCase):
 
         self.assertIn("--host 192.0.2.12", unit)
         self.assertNotIn("{{", unit)
+
+    def test_dashboard_clients_default_to_npm_addresses(self):
+        definitions = self.valid_definitions()
+        del definitions["endpoints"]["dashboard_clients"]
+        values = generate.values_for(definitions)
+
+        self.assertEqual(
+            values["endpoints.dashboard_clients"],
+            "192.0.2.21, 192.0.2.31",
+        )
+
+        nft_source = (
+            generate.ROOT / "config/templates/ha-ha/ha-dashboard.nft"
+        ).read_text()
+        nft = generate.render(nft_source, values, "ha-dashboard.nft")
+
+        self.assertIn("192.0.2.21", nft)
+        self.assertIn("192.0.2.31", nft)
+
+    def test_dashboard_clients_override_npm_addresses(self):
+        definitions = self.valid_definitions()
+        definitions["endpoints"]["dashboard_clients"] = "192.0.2.0/24"
+        values = generate.values_for(definitions)
+
+        nft_source = (
+            generate.ROOT / "config/templates/ha-ha/ha-dashboard.nft"
+        ).read_text()
+        nft = generate.render(nft_source, values, "ha-dashboard.nft")
+
+        self.assertIn("192.0.2.0/24", nft)
+        self.assertNotIn("192.0.2.21", nft)
 
     def test_monitor_template_renders_generic_services(self):
         definitions = self.valid_definitions()

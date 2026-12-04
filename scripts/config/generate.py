@@ -39,6 +39,10 @@ EXPECTED_KEYS = {
     "names": {"inadyn"},
 }
 
+OPTIONAL_KEYS = {
+    "endpoints": {"dashboard_clients"},
+}
+
 PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}")
 
 
@@ -57,7 +61,11 @@ def validate(defs):
         "network", "addresses", "endpoints", "ports", "devices", "names",
     ):
         value = defs[section]
-        if not isinstance(value, dict) or set(value) != EXPECTED_KEYS[section]:
+        if not isinstance(value, dict):
+            fail(f"Invalid keys in definitions section: {section}")
+        required = EXPECTED_KEYS[section]
+        allowed = required | OPTIONAL_KEYS.get(section, set())
+        if not required <= set(value) or not set(value) <= allowed:
             fail(f"Invalid keys in definitions section: {section}")
 
     interface = defs["network"]["interface"]
@@ -77,6 +85,19 @@ def validate(defs):
         fail("All configured IPv4 addresses must be unique; an address is duplicated")
 
     for name, value in defs["endpoints"].items():
+        if name == "dashboard_clients":
+            if not isinstance(value, str) or not value.strip():
+                fail("endpoints.dashboard_clients must be a non-empty string")
+            for client in value.split(","):
+                client = client.strip()
+                try:
+                    ipaddress.IPv4Network(client, strict=False)
+                except ValueError:
+                    fail(
+                        "endpoints.dashboard_clients contains an invalid "
+                        f"IPv4 address or network: {client}"
+                    )
+            continue
         if not isinstance(value, str):
             fail(f"endpoints.{name} must be an IPv4 address string")
         try:
@@ -119,6 +140,13 @@ def values_for(defs):
     for section, entries in defs.items():
         for key, value in entries.items():
             values[f"{section}.{key}"] = value
+
+    if "endpoints.dashboard_clients" not in values:
+        values["endpoints.dashboard_clients"] = ", ".join(
+            str(values[f"endpoints.{name}"])
+            for name in ("primary_npm", "secondary_npm")
+        )
+
     return values
 
 

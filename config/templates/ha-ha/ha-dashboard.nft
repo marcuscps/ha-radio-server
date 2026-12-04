@@ -5,7 +5,7 @@ table inet ha_dashboard {
         type filter hook input priority -9; policy accept;
 
         iifname "lo" tcp dport 8080 accept
-        ip saddr { {{endpoints.primary_npm}}, {{endpoints.secondary_npm}} } tcp dport 8080 accept
+        ip saddr { {{endpoints.dashboard_clients}} } tcp dport 8080 accept
         tcp dport 8080 drop
     }
 }
