@@ -81,9 +81,9 @@ def ping(address):
         return None
 
 
-def http_probe(address, port, timeout):
+def http_probe(address, port, timeout, path="/"):
     request = urllib.request.Request(
-        f"http://{address}:{port}/",
+        f"http://{address}:{port}{path}",
         headers={"User-Agent": "ha-resilience-dashboard/1.0"},
     )
     try:
@@ -161,13 +161,16 @@ def probe_value(spec, timeout):
         if kind == "http":
             address = spec["address"]
             port = spec["port"]
+            path = spec.get("path", "/")
             if (
                 not isinstance(address, str)
                 or isinstance(port, bool)
                 or not isinstance(port, int)
+                or not isinstance(path, str)
+                or not path.startswith("/")
             ):
                 return None
-            return http_probe(address, port, timeout)
+            return http_probe(address, port, timeout, path)
 
         if kind == "tcp":
             address = spec["address"]

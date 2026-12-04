@@ -384,6 +384,38 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(row["secondary"]["health"], "UNHEALTHY")
         self.assertEqual(row["ownership"]["owner"], "primary")
 
+    def test_http_probe_uses_configured_path(self):
+        with patch.object(
+            web, "http_probe", return_value=True
+        ) as probe:
+            self.assertTrue(
+                web.probe_value(
+                    {
+                        "type": "http",
+                        "address": "192.0.2.24",
+                        "port": 8123,
+                        "path": "/healthz",
+                    },
+                    3,
+                )
+            )
+            probe.assert_called_once_with(
+                "192.0.2.24", 8123, 3, "/healthz"
+            )
+
+    def test_http_probe_rejects_invalid_path(self):
+        self.assertIsNone(
+            web.probe_value(
+                {
+                    "type": "http",
+                    "address": "192.0.2.24",
+                    "port": 8123,
+                    "path": "healthz",
+                },
+                3,
+            )
+        )
+
     def test_dns_probe_reports_resolution(self):
         with patch.object(
             web.shutil, "which", return_value="/usr/bin/getent"
