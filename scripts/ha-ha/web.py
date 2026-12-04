@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -184,6 +185,47 @@ def probe_value(spec, timeout):
             with socket.create_connection((address, port), timeout=timeout):
                 return True
 
+        if kind == "agent":
+            address = spec.get("address")
+            port = spec.get("port")
+            target = spec.get("target")
+            if (
+                not isinstance(address, str)
+                or isinstance(port, bool)
+                or not isinstance(port, int)
+                or not isinstance(target, str)
+                or not target
+            ):
+                return None
+
+            url = (
+                f"http://{address}:{port}/status/"
+                f"{urllib.parse.quote(target, safe='')}"
+            )
+            request = urllib.request.Request(
+                url,
+                headers={"User-Agent": "ha-resilience-dashboard/1.0"},
+            )
+            try:
+                with urllib.request.urlopen(
+                    request, timeout=timeout
+                ) as response:
+                    payload = json.load(response)
+            except (
+                urllib.error.URLError,
+                TimeoutError,
+                OSError,
+                ValueError,
+            ):
+                return None
+
+            state = payload.get("state") if isinstance(payload, dict) else None
+            if state == "running":
+                return True
+            if state == "stopped":
+                return False
+            return None
+
         if kind == "dns":
             name = spec["name"]
             if not isinstance(name, str) or not name.strip():
@@ -234,6 +276,11 @@ def describe_probe(spec):
         return f"TCP {spec.get('address')}:{spec.get('port')}"
     if kind == "dns":
         return f"DNS {spec.get('name')}"
+    if kind == "agent":
+        return (
+            f"Agent {spec.get('address')}:{spec.get('port')} "
+            f"{spec.get('target')}"
+        )
     return "unsupported probe"
 
 
@@ -376,10 +423,8 @@ def build_host_row(services, results, controller_data, stopped_hosts=()):
 def health(value, expected_stopped=False):
     if value is True:
         return "HEALTHY"
-    if expected_stopped:
-        return "STANDBY"
     if value is False:
-        return "UNHEALTHY"
+        return "STANDBY" if expected_stopped else "UNHEALTHY"
     return "UNKNOWN"
 
 

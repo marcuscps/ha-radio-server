@@ -122,7 +122,12 @@ class DefinitionsTests(unittest.TestCase):
 
         self.assertEqual(
             [service["id"] for service in rendered["services"]],
-            ["nginx_proxy_manager", "home_assistant", "inadyn"],
+            [
+                "nginx_proxy_manager",
+                "home_assistant",
+                "inadyn",
+                "inadyn_ddns",
+            ],
         )
         self.assertNotIn("npm_http_port", rendered)
         self.assertEqual(
@@ -153,9 +158,31 @@ class DefinitionsTests(unittest.TestCase):
         )
         self.assertEqual(
             rendered["services"][2]["primary"]["probe"],
+            {
+                "type": "agent",
+                "address": "192.0.2.20",
+                "port": 8099,
+                "target": "inadyn-primary",
+            },
+        )
+        self.assertEqual(
+            rendered["services"][2]["secondary"]["expected_state"],
+            "stopped",
+        )
+        self.assertEqual(
+            rendered["services"][2]["secondary"]["probe"],
+            {
+                "type": "agent",
+                "address": "192.0.2.30",
+                "port": 8099,
+                "target": "inadyn-secondary",
+            },
+        )
+        self.assertEqual(
+            rendered["services"][3]["primary"]["probe"],
             {"type": "dns", "name": "ha.example.net"},
         )
-        self.assertNotIn("secondary", rendered["services"][2])
+        self.assertNotIn("secondary", rendered["services"][3])
 
 
 if __name__ == "__main__":

@@ -171,20 +171,64 @@ The service list is data-driven. Each side declares a probe of type `http`, `tcp
 |---|---|---|
 | NginX Proxy Manager | HTTP on Proxmox port 81 | HTTP on NAS port 81 |
 | Home Assistant | HTTP on primary HAOS port 8123 | HTTP on standby HAOS port 8123 |
-| Inadyn | DNS resolution of `ha.bonitoes.xyz` | Not independently probed |
+| Inadyn | Agent: Proxmox LXC `inadyn` | Agent: NAS Docker `inadyn-secondary` (expected stopped) |
+| Inadyn DDNS record | DNS resolution of `ha.bonitoes.xyz` | Not probed |
 
 A `dns` probe can optionally include an `expect` address; when present, the record must resolve to that address. Without it, successful resolution is treated as healthy.
 
 Each service side can also declare `expected_state`:
 
 - `"running"` (default) — a failed probe is `UNHEALTHY`.
-- `"stopped"` — the side is normally stopped, so a failed or indeterminate probe is reported as `STANDBY` instead of `UNHEALTHY`. If the probe succeeds, the side is reported as `HEALTHY`.
+- `"stopped"` — the side is normally stopped, so a failed probe is reported as `STANDBY` instead of `UNHEALTHY`. If the probe succeeds, the side is reported as `HEALTHY`. An indeterminate probe is reported as `UNKNOWN`, so a broken probe never disguises an unexpected change as a normal standby.
 
-Host targets use the same idea through the optional `expected_stopped_hosts` list, which names entries in `targets` that are normally stopped. In the current topology the standby HAOS host is listed there, together with the NPM and Home Assistant secondary sides. When those instances are promoted, remove `expected_state` (or set it to `"running"`) and remove the host from `expected_stopped_hosts` so that a missing probe becomes a real fault.
+Host targets use the same idea through the optional `expected_stopped_hosts` list, which names entries in `targets` that are normally stopped. In the current topology the standby HAOS host is listed there, while the NPM, Home Assistant and Inadyn secondary service sides set `expected_state: "stopped"`. When those instances are promoted, remove `expected_state` (or set it to `"running"`) and remove the host from `expected_stopped_hosts` so that a missing probe becomes a real fault.
 
 The `services` list is required and must be non-empty. There is no built-in fallback: a configuration without services is rejected rather than silently monitoring less than intended.
 
-Inadyn runs as an LXC on Proxmox and as a Docker container on the NAS. Both instances use the same configuration and maintain the same `ha.bonitoes.xyz` record, and they do not listen on a port. The monitor therefore performs one shared DNS check rather than pretending to distinguish the two instances. This verifies the observable result of the service; it does not prove that either daemon is running when the record is unchanged. For independent per-instance health, give each instance its own DDNS record or a small HTTP/TCP health endpoint and split the service into two probed sides. A `tcp` or `http` probe can be substituted in configuration if a management endpoint is added later.
+Inadyn runs as an LXC on Proxmox and as a Docker container on the NAS. Both instances maintain the same `ha.bonitoes.xyz` record and do not listen on a port. The Pi therefore queries the host probe agents for instance state: the Proxmox LXC and the NAS Docker container. A separate single-sided service checks the shared DNS record. The agent check proves the instance state; the DNS check proves the observable result. Neither check alone proves the other.
+
+### Host probe agents
+
+Some services have no network endpoint to probe. Inadyn is the current example: it is a DDNS client, not a server. The read-only probe agent fills that gap without exposing the Docker or Proxmox APIs.
+
+- Source: `scripts/agent/probe_agent.py`.
+- Systemd unit: `systemd/agent/ha-probe-agent.service`.
+- Configuration: `/etc/ha-probe-agent/config.json`, owned by root.
+- Example configurations: `config/agent/proxmox.example.json` and `config/agent/nas.example.json`.
+- Installer: `scripts/agent/install-agent.sh --config FILE`.
+
+The agent binds to the address and port in its configuration (port 8099 in the examples) and exposes:
+
+- `GET /healthz` — agent liveness.
+- `GET /status` — all configured targets.
+- `GET /status/<target>` — one target.
+
+Each target declares a type, or the agent infers it from the target keys:
+
+| Type | Keys | Check |
+|---|---|---|
+| `lxc` | `name` or `lxc` | `pct list` |
+| `docker` | `name` or `container` | `docker inspect` |
+| `systemd` | `unit` | `systemctl is-active` |
+| `process` | `name` or `process` | `pgrep -x` |
+| `ping` | `address` | `ping` |
+
+The agent returns `running`, `stopped` or `unknown`. It only runs the fixed commands above against targets listed in its root-owned configuration. It accepts no command input from HTTP clients and cannot start, stop or modify anything.
+
+The agent runs as root because `pct` and `docker` require host privileges. Restrict its port to the Pi's address with the host firewall. It is a narrow read-only shim, not a general command runner.
+
+The Pi uses an `agent` probe:
+
+```json
+{
+  "type": "agent",
+  "address": "192.0.2.20",
+  "port": 8099,
+  "target": "inadyn-primary"
+}
+```
+
+A `stopped` result is `UNHEALTHY` for an expected-running side and `STANDBY` for a side with `expected_state: "stopped"`. An unreachable agent or an unknown target is `UNKNOWN`.
 
 Current configuration includes:
 - 5-second monitoring interval.
@@ -207,7 +251,7 @@ The monitor runs as the systemd service `ha-ha-monitor.service`.
 - The systemd unit applies filesystem, device, capability and privilege restrictions.
 - The service is enabled at boot and configured to restart on failure.
 
-The service was observed running, and all six monitored targets transitioned to HEALTHY during the deployment check on 1 December 2026. This confirms monitoring operation only; it does not validate failover or fencing.
+The service was observed running, and the monitored targets configured at the time transitioned to HEALTHY during the deployment check on 1 December 2026. This confirms monitoring operation only; it does not validate failover or fencing.
 
 The dashboard runs as `ha-ha-web.service`:
 
@@ -217,6 +261,20 @@ The dashboard runs as `ha-ha-web.service`:
 - Dashboard firewall source: rendered from `config/templates/ha-ha/ha-dashboard.nft`; installed as `/etc/ha-dashboard.nft`.
 - The page loads only same-origin HTML, CSS and ES modules. The Content-Security-Policy disallows inline scripts and styles.
 - `POST` is rejected with HTTP 405; the service cannot switch or control infrastructure.
+
+On the radio server, `sudo ./install.sh` renders configuration from `config/DEFS.json`, installs the dashboard, monitor, generated configuration, radio scripts and systemd units, and restarts only the HA dashboard services. It installs radio-side files without activating them: it never restarts ser2net or radio-guard and never runs `radio-guard-init`, because that resets the recorded radio owner.
+
+The probe agent is installed separately on the hosts it queries, from a checkout of this repository on that host:
+
+```bash
+# On Proxmox
+sudo ./scripts/agent/install-agent.sh --config config/agent/proxmox.example.json
+
+# On the NAS
+sudo ./scripts/agent/install-agent.sh --config config/agent/nas.example.json
+```
+
+Replace the example addresses and target names with the real values first, and restrict port 8099 to the Pi's address with the host firewall.
 
 Useful operational commands:
 

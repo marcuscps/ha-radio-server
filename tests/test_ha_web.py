@@ -13,6 +13,20 @@ web = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(web)
 
 
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, *args):
+        return json.dumps(self.payload).encode()
+
+
 class DashboardTests(unittest.TestCase):
 
     def setUp(self):
@@ -117,7 +131,7 @@ class DashboardTests(unittest.TestCase):
 
     def test_expected_stopped_health_is_standby(self):
         self.assertEqual(web.health(False, True), "STANDBY")
-        self.assertEqual(web.health(None, True), "STANDBY")
+        self.assertEqual(web.health(None, True), "UNKNOWN")
         self.assertEqual(web.health(True, True), "HEALTHY")
 
     def test_recent_events_missing_journal(self):
@@ -414,6 +428,109 @@ class DashboardTests(unittest.TestCase):
                 },
                 3,
             )
+        )
+
+    def test_agent_probe_reports_running(self):
+        with patch.object(
+            web.urllib.request,
+            "urlopen",
+            return_value=FakeResponse({"state": "running"}),
+        ) as urlopen:
+            self.assertTrue(
+                web.probe_value(
+                    {
+                        "type": "agent",
+                        "address": "192.0.2.20",
+                        "port": 8099,
+                        "target": "inadyn-primary",
+                    },
+                    3,
+                )
+            )
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(
+            request.full_url,
+            "http://192.0.2.20:8099/status/inadyn-primary",
+        )
+
+    def test_agent_probe_reports_stopped(self):
+        with patch.object(
+            web.urllib.request,
+            "urlopen",
+            return_value=FakeResponse({"state": "stopped"}),
+        ):
+            self.assertFalse(
+                web.probe_value(
+                    {
+                        "type": "agent",
+                        "address": "192.0.2.30",
+                        "port": 8099,
+                        "target": "inadyn-secondary",
+                    },
+                    3,
+                )
+            )
+
+    def test_agent_probe_reports_unknown_state(self):
+        with patch.object(
+            web.urllib.request,
+            "urlopen",
+            return_value=FakeResponse({"state": "paused"}),
+        ):
+            self.assertIsNone(
+                web.probe_value(
+                    {
+                        "type": "agent",
+                        "address": "192.0.2.30",
+                        "port": 8099,
+                        "target": "inadyn-secondary",
+                    },
+                    3,
+                )
+            )
+
+    def test_agent_probe_rejects_invalid_spec(self):
+        self.assertIsNone(
+            web.probe_value(
+                {
+                    "type": "agent",
+                    "address": "192.0.2.20",
+                    "port": 8099,
+                },
+                3,
+            )
+        )
+
+    def test_agent_probe_transport_error_is_unknown(self):
+        with patch.object(
+            web.urllib.request,
+            "urlopen",
+            side_effect=OSError("unreachable"),
+        ):
+            self.assertIsNone(
+                web.probe_value(
+                    {
+                        "type": "agent",
+                        "address": "192.0.2.30",
+                        "port": 8099,
+                        "target": "inadyn-secondary",
+                    },
+                    3,
+                )
+            )
+
+    def test_agent_probe_description(self):
+        self.assertEqual(
+            web.describe_probe(
+                {
+                    "type": "agent",
+                    "address": "192.0.2.20",
+                    "port": 8099,
+                    "target": "inadyn-primary",
+                }
+            ),
+            "Agent 192.0.2.20:8099 inadyn-primary",
         )
 
     def test_dns_probe_reports_resolution(self):

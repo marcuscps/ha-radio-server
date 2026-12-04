@@ -7,8 +7,9 @@ import shutil
 import socket
 import subprocess
 import time
-import urllib.request
 import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 CONFIG = json.loads(Path("/opt/ha-ha/config.json").read_text())
@@ -73,7 +74,11 @@ class HealthTracker:
     def update(self, healthy):
         now = time.monotonic()
 
-        if self.expected_stopped and healthy is not True:
+        if healthy is None:
+            self.set_unknown("probe result is indeterminate")
+            return
+
+        if self.expected_stopped and healthy is False:
             self.success_since = None
             self.failures += 1
 
@@ -114,15 +119,16 @@ class HealthTracker:
 
         return
 
-    def set_unknown(self):
+    def set_unknown(self, reason="Pi network is unavailable"):
         self.failures = 0
         self.success_since = None
 
         if self.state != "UNKNOWN":
             self.state = "UNKNOWN"
             logging.warning(
-                "%s state changed to UNKNOWN because Pi network is unavailable",
+                "%s state changed to UNKNOWN because %s",
                 self.name,
+                reason,
             )
 
 
@@ -168,6 +174,41 @@ def tcp_healthy(spec):
         return True
 
 
+def agent_healthy(spec):
+    address = spec.get("address")
+    port = spec.get("port")
+    target = spec.get("target")
+    if (
+        not isinstance(address, str)
+        or isinstance(port, bool)
+        or not isinstance(port, int)
+        or not isinstance(target, str)
+        or not target
+    ):
+        return None
+
+    url = (
+        f"http://{address}:{port}/status/"
+        f"{urllib.parse.quote(target, safe='')}"
+    )
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "ha-ha-observer/1.0"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            payload = json.load(response)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None
+
+    state = payload.get("state") if isinstance(payload, dict) else None
+    if state == "running":
+        return True
+    if state == "stopped":
+        return False
+    return None
+
+
 def dns_healthy(spec):
     getent = shutil.which("getent")
     if not getent:
@@ -198,6 +239,7 @@ def dns_healthy(spec):
 PROBES = {
     "http": http_healthy,
     "tcp": tcp_healthy,
+    "agent": agent_healthy,
     "dns": dns_healthy,
 }
 

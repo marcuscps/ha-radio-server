@@ -26,13 +26,16 @@ See [STATUS.md](STATUS.md) for the verified state and outstanding work.
 | `scripts/ha-ha/` | HA health monitoring and resilience controller |
 | `scripts/ha-ha/dashboard/` | Static dashboard assets (HTML, CSS, ES modules) |
 | `scripts/radio-server/` | Radio ownership and recovery scripts |
+| `scripts/agent/` | Read-only host probe agent for Proxmox and the NAS |
 | `scripts/config/` | Configuration generator |
 | `install.sh` | Build from `DEFS.json` and install on the radio server |
 | `config/DEFS.example.json` | Safe example definitions |
 | `config/templates/` | Parameterised configuration templates |
+| `config/agent/` | Example host probe agent configurations |
 | `config/radio-server/` | Static firewall configuration |
 | `config/DEFS.json` | Local definitions; excluded from Git |
 | `config/generated/` | Generated output; excluded from Git |
+| `systemd/agent/` | Host probe agent systemd unit |
 | `systemd/radio-server/` | Systemd unit and drop-in files |
 | `docs/` | Architecture and operational documentation |
 | `docs/archive/` | Historical script versions |
@@ -47,7 +50,9 @@ The generator validates definitions and writes seven files under `config/generat
 
 On the radio server, `sudo ./install.sh` builds from `config/DEFS.json` and installs the dashboard, monitor, generated configuration, radio scripts and systemd units. It restarts only the HA dashboard services. Radio-side files are installed but not activated: `install.sh` never restarts ser2net or radio-guard and never runs `radio-guard-init`, because that resets the recorded radio owner.
 
-The generated HA monitor configuration contains a `services` list. A service may define a `primary` side, a `secondary` side, or only one of them, each with a probe of type `http`, `tcp` or `dns`. A side that is normally stopped can set `"expected_state": "stopped"`; a failed probe is then reported as `STANDBY` rather than `UNHEALTHY`. Hosts that are normally stopped are listed in `expected_stopped_hosts`. The repository template defines Nginx Proxy Manager, Home Assistant and a single shared Inadyn DDNS check, with the standby host and secondary service sides marked as expected stopped; edit the generated configuration if your environment exposes different endpoints or when a standby is promoted. A missing or empty `services` list is a configuration error: the monitor and dashboard do not fall back to a built-in service set.
+The generated HA monitor configuration contains a `services` list. A service may define a `primary` side, a `secondary` side, or only one of them, each with a probe of type `http`, `tcp`, `dns` or `agent`. A side that is normally stopped can set `"expected_state": "stopped"`; a failed probe is then reported as `STANDBY` rather than `UNHEALTHY`. Hosts that are normally stopped are listed in `expected_stopped_hosts`. The repository template defines Nginx Proxy Manager, Home Assistant, Inadyn instance checks through the host probe agents, and a separate shared Inadyn DDNS record check. The standby host and secondary service sides are marked as expected stopped; edit the generated configuration if your environment exposes different endpoints or when a standby is promoted. A missing or empty `services` list is a configuration error: the monitor and dashboard do not fall back to a built-in service set.
+
+The `agent` probe queries a read-only agent on Proxmox or the NAS. Install it on those hosts with `scripts/agent/install-agent.sh --config FILE`, using `config/agent/proxmox.example.json` or `config/agent/nas.example.json` as a starting point. Restrict the agent port to the Pi's address with the host firewall. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the agent's target types and security model.
 
 The local definitions file and generated output are excluded from Git.
 

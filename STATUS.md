@@ -42,12 +42,14 @@ Its configured checks include:
 - Primary HAOS host and HTTP endpoint.
 - NAS host.
 - Standby HAOS host and HTTP endpoint.
+- Inadyn instance state on Proxmox and the NAS through the read-only probe agents.
+- The shared Inadyn DDNS record.
 
 The monitor has no failover, fencing, radio or VM-control actions enabled.
 
 The monitor is deployed as `ha-ha-monitor.service`, running under the dedicated unprivileged `ha-monitor` account. The service is enabled at boot and configured to restart on failure. Its systemd unit applies capability, filesystem, device and privilege restrictions. On 1 December 2026, the service was observed running and all six monitored targets transitioned to HEALTHY. This verifies observation-only monitoring, not failover behaviour.
 
-The standby HAOS host and the NPM and Home Assistant secondary sides are currently configured as expected stopped. While they remain stopped, the dashboard reports them as `STANDBY` rather than `UNHEALTHY`. Before promoting the standby, set those sides back to `expected_state: "running"` and remove `standby_ha` from `expected_stopped_hosts`.
+The standby HAOS host and the NPM, Home Assistant and Inadyn secondary sides are currently configured as expected stopped. While they remain stopped, the dashboard reports them as `STANDBY` rather than `UNHEALTHY`. An indeterminate probe is reported as `UNKNOWN`, not `STANDBY`, so an unreachable probe agent cannot disguise a change. Before promoting the standby, set those sides back to `expected_state: "running"` and remove `standby_ha` from `expected_stopped_hosts`.
 
 ## 2. Host status
 
@@ -123,7 +125,9 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [x] Manual radio recovery script.
 - [x] Observation-only HA health monitor.
 - [x] Generic HTTP, TCP and DNS service probes.
+- [x] Read-only host probe agent for Proxmox and NAS container, LXC, systemd, process and ping state.
 - [x] Static dashboard assets with a read-only service health and ownership view.
+- [x] Configuration generator and non-disruptive `install.sh`.
 - [x] NAS-to-Proxmox restricted fencing wrapper prepared.
 - [x] NAS NFS export and Pi write test.
 - [x] Git working repository and NAS bare repository.
@@ -151,7 +155,8 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 ### HA resilience
 
 - [x] Deploy and verify the observation-only monitor service.
-- [ ] Deploy the updated dashboard assets and Inadyn DNS probe configuration to the Pi.
+- [ ] Install the probe agent on Proxmox and the NAS, restricted to the Pi's address.
+- [ ] Deploy the updated dashboard assets, `install.sh` and Inadyn probe configuration to the Pi.
 - [ ] Design and review Keepalived election configuration.
 - [ ] Implement guest-level fencing orchestration.
 - [ ] Validate NAS-to-Proxmox fencing in a controlled maintenance window.

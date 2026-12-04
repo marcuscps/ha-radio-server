@@ -1,0 +1,11 @@
+{
+  "host": "proxmox",
+  "listen": "192.0.2.20",
+  "port": 8099,
+  "targets": {
+    "inadyn-primary": {
+      "type": "lxc",
+      "name": "inadyn"
+    }
+  }
+}

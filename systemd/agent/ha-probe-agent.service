@@ -1,0 +1,25 @@
+[Unit]
+Description=HA Resilience Read-Only Probe Agent
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/ha-probe-agent/config.json
+
+[Service]
+Type=simple
+User=root
+Group=root
+
+ExecStart=/usr/bin/python3 /opt/ha-probe-agent/probe_agent.py --config /etc/ha-probe-agent/config.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
