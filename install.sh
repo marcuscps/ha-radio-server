@@ -1,0 +1,165 @@
+#!/bin/sh
+set -eu
+
+# Build configuration from DEFS.json and install the HA resilience stack
+# on the radio server.
+#
+# Radio-side files are installed but deliberately not activated. Restarting
+# ser2net or radio-guard, or running radio-guard-init, can interrupt radio
+# access and reset the recorded owner.
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+DEFS="$ROOT/config/DEFS.json"
+TMP=
+
+usage() {
+    cat <<'EOF'
+Usage: sudo ./install.sh [--defs PATH]
+
+Builds configuration from DEFS.json and installs:
+  - HA dashboard, monitor and generated configuration
+  - radio ownership configuration and scripts
+  - ser2net and radio-guard configuration files
+  - systemd units
+
+Only the HA dashboard services are restarted. Radio-side files are installed
+but not activated. radio-guard-init is never run: it resets the recorded
+radio owner.
+EOF
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --defs)
+            [ $# -ge 2 ] || { echo "Missing value for --defs" >&2; exit 2; }
+            DEFS=$2
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Run as root: sudo ./install.sh" >&2
+    exit 1
+fi
+
+if [ ! -f "$DEFS" ]; then
+    echo "Definitions file not found: $DEFS" >&2
+    exit 1
+fi
+
+command -v python3 >/dev/null 2>&1 || {
+    echo "python3 is required" >&2
+    exit 1
+}
+
+cleanup() {
+    [ -n "$TMP" ] && rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+TMP=$(mktemp -d)
+OUT="$TMP/generated"
+
+echo "==> Generating configuration from $DEFS"
+python3 "$ROOT/scripts/config/generate.py" --defs "$DEFS" --output "$OUT"
+
+if command -v nft >/dev/null 2>&1; then
+    echo "==> Checking nftables syntax"
+    nft -c -f "$OUT/etc/radio-guard.nft"
+    nft -c -f "$OUT/etc/ha-dashboard.nft"
+fi
+
+echo "==> Ensuring the ha-monitor account exists"
+if ! getent group ha-monitor >/dev/null 2>&1; then
+    groupadd --system ha-monitor
+fi
+if ! getent passwd ha-monitor >/dev/null 2>&1; then
+    useradd --system --gid ha-monitor --home-dir /nonexistent \
+        --no-create-home --shell /usr/sbin/nologin ha-monitor
+fi
+
+echo "==> Installing HA dashboard and monitor"
+install -d -m 0755 /opt/ha-ha /opt/ha-ha/dashboard
+install -m 0755 \
+    "$ROOT/scripts/ha-ha/web.py" \
+    "$ROOT/scripts/ha-ha/monitor.py" \
+    "$ROOT/scripts/ha-ha/resilience.py" \
+    /opt/ha-ha/
+install -m 0644 "$ROOT"/scripts/ha-ha/dashboard/* /opt/ha-ha/dashboard/
+install -o root -g ha-monitor -m 0640 \
+    "$OUT/opt/ha-ha/config.json" /opt/ha-ha/config.json
+
+echo "==> Installing radio ownership configuration and scripts"
+install -d -m 0755 /opt/radio-ownership
+install -o root -g root -m 0644 \
+    "$OUT/opt/radio-ownership/config.json" /opt/radio-ownership/config.json
+install -m 0755 \
+    "$ROOT/scripts/radio-server/radio-ownerctl" \
+    "$ROOT/scripts/radio-server/radio-owner-primary" \
+    "$ROOT/scripts/radio-server/radio-owner-standby" \
+    "$ROOT/scripts/radio-server/radio-guard-init" \
+    "$ROOT/scripts/radio-server/radio-guard-recover" \
+    /usr/local/sbin/
+
+echo "==> Installing ser2net and radio-guard configuration"
+install -m 0644 "$OUT/etc/ser2net.yaml" /etc/ser2net.yaml
+install -m 0644 "$OUT/etc/default/ser2net" /etc/default/ser2net
+install -m 0644 "$OUT/etc/radio-guard.nft" /etc/radio-guard.nft
+
+echo "==> Installing dashboard firewall configuration"
+install -m 0644 "$OUT/etc/ha-dashboard.nft" /etc/ha-dashboard.nft
+
+echo "==> Installing systemd units"
+install -m 0644 \
+    "$ROOT/systemd/ha-ha/ha-dashboard-firewall.service" \
+    "$ROOT/systemd/ha-ha/ha-ha-monitor.service" \
+    /etc/systemd/system/
+install -m 0644 "$OUT/etc/systemd/system/ha-ha-web.service" \
+    /etc/systemd/system/ha-ha-web.service
+install -m 0644 "$ROOT/systemd/radio-server/radio-guard.service" \
+    /etc/systemd/system/radio-guard.service
+install -d -m 0755 /etc/systemd/system/ser2net.service.d
+install -m 0644 \
+    "$ROOT/systemd/radio-server/ser2net.service.d/radio-guard.conf" \
+    /etc/systemd/system/ser2net.service.d/radio-guard.conf
+
+systemctl daemon-reload
+
+echo "==> Enabling and restarting HA services"
+systemctl enable ha-dashboard-firewall.service ha-ha-monitor.service ha-ha-web.service
+systemctl restart ha-dashboard-firewall.service
+systemctl restart ha-ha-monitor.service
+systemctl restart ha-ha-web.service
+
+cat <<'EOF'
+
+Installed.
+
+HA services restarted:
+  ha-dashboard-firewall.service
+  ha-ha-monitor.service
+  ha-ha-web.service
+
+Radio-side files were installed but NOT activated:
+  /etc/ser2net.yaml
+  /etc/default/ser2net
+  /etc/radio-guard.nft
+  /etc/systemd/system/radio-guard.service
+  /etc/systemd/system/ser2net.service.d/radio-guard.conf
+
+Do not restart ser2net or radio-guard as part of a routine deployment:
+radio-guard-init resets the recorded radio owner to null. Apply radio-side
+changes deliberately during a maintenance window.
+
+/etc/nftables.conf was not modified.
+EOF

@@ -9,7 +9,7 @@ Type=simple
 User=ha-monitor
 Group=ha-monitor
 
-ExecStart=/usr/bin/python3 /opt/ha-ha/web.py --host 10.0.10.12 --port 8080
+ExecStart=/usr/bin/python3 /opt/ha-ha/web.py --host {{addresses.radio_server}} --port 8080
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=15

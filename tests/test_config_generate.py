@@ -88,6 +88,27 @@ class DefinitionsTests(unittest.TestCase):
         )
         self.assertNotIn("/dev/serial/by-id//dev/serial/by-id", rendered)
 
+    def test_dashboard_templates_render_environment_values(self):
+        definitions = self.valid_definitions()
+        values = generate.values_for(definitions)
+
+        nft_source = (
+            generate.ROOT / "config/templates/ha-ha/ha-dashboard.nft"
+        ).read_text()
+        nft = generate.render(nft_source, values, "ha-dashboard.nft")
+
+        self.assertIn("192.0.2.21", nft)
+        self.assertIn("192.0.2.31", nft)
+        self.assertNotIn("{{", nft)
+
+        unit_source = (
+            generate.ROOT / "config/templates/ha-ha/ha-ha-web.service"
+        ).read_text()
+        unit = generate.render(unit_source, values, "ha-ha-web.service")
+
+        self.assertIn("--host 192.0.2.12", unit)
+        self.assertNotIn("{{", unit)
+
     def test_monitor_template_renders_generic_services(self):
         definitions = self.valid_definitions()
         values = generate.values_for(definitions)

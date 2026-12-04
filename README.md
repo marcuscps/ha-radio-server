@@ -27,6 +27,7 @@ See [STATUS.md](STATUS.md) for the verified state and outstanding work.
 | `scripts/ha-ha/dashboard/` | Static dashboard assets (HTML, CSS, ES modules) |
 | `scripts/radio-server/` | Radio ownership and recovery scripts |
 | `scripts/config/` | Configuration generator |
+| `install.sh` | Build from `DEFS.json` and install on the radio server |
 | `config/DEFS.example.json` | Safe example definitions |
 | `config/templates/` | Parameterised configuration templates |
 | `config/radio-server/` | Static firewall configuration |
@@ -42,7 +43,9 @@ Copy `config/DEFS.example.json` to `config/DEFS.json` and replace the example va
 
 Generate configurations with `python3 scripts/config/generate.py`.
 
-The generator validates definitions and writes five files under `config/generated/`. It refuses example serial paths and hostnames and will not overwrite existing output. It does not install, deploy, apply or restart anything. Review generated files before any separately authorised deployment.
+The generator validates definitions and writes seven files under `config/generated/`. It refuses example serial paths and hostnames and will not overwrite existing output. It does not install, deploy, apply or restart anything. Review generated files before any separately authorised deployment.
+
+On the radio server, `sudo ./install.sh` builds from `config/DEFS.json` and installs the dashboard, monitor, generated configuration, radio scripts and systemd units. It restarts only the HA dashboard services. Radio-side files are installed but not activated: `install.sh` never restarts ser2net or radio-guard and never runs `radio-guard-init`, because that resets the recorded radio owner.
 
 The generated HA monitor configuration contains a `services` list. A service may define a `primary` side, a `secondary` side, or only one of them, each with a probe of type `http`, `tcp` or `dns`. A side that is normally stopped can set `"expected_state": "stopped"`; a failed probe is then reported as `STANDBY` rather than `UNHEALTHY`. Hosts that are normally stopped are listed in `expected_stopped_hosts`. The repository template defines Nginx Proxy Manager, Home Assistant and a single shared Inadyn DDNS check, with the standby host and secondary service sides marked as expected stopped; edit the generated configuration if your environment exposes different endpoints or when a standby is promoted. A missing or empty `services` list is a configuration error: the monitor and dashboard do not fall back to a built-in service set.
 

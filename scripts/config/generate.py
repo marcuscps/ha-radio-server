@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 TEMPLATES = {
     "templates/ha-ha/config.json": "opt/ha-ha/config.json",
+    "templates/ha-ha/ha-dashboard.nft": "etc/ha-dashboard.nft",
+    "templates/ha-ha/ha-ha-web.service": "etc/systemd/system/ha-ha-web.service",
     "templates/radio-ownership/config.json": "opt/radio-ownership/config.json",
     "templates/radio-server/ser2net.yaml": "etc/ser2net.yaml",
     "templates/radio-server/radio-guard.nft": "etc/radio-guard.nft",
