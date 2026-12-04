@@ -115,6 +115,11 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(web.health(False), "UNHEALTHY")
         self.assertEqual(web.health(None), "UNKNOWN")
 
+    def test_expected_stopped_health_is_standby(self):
+        self.assertEqual(web.health(False, True), "STANDBY")
+        self.assertEqual(web.health(None, True), "STANDBY")
+        self.assertEqual(web.health(True, True), "HEALTHY")
+
     def test_recent_events_missing_journal(self):
         self.assertEqual(web.recent_events(), [])
 
@@ -136,6 +141,15 @@ class DashboardTests(unittest.TestCase):
         )
         self.assertEqual(
             web.aggregate_health("UNKNOWN", "UNHEALTHY"), "UNHEALTHY"
+        )
+        self.assertEqual(
+            web.aggregate_health("HEALTHY", "STANDBY"), "STANDBY"
+        )
+        self.assertEqual(
+            web.aggregate_health("STANDBY", "UNHEALTHY"), "UNHEALTHY"
+        )
+        self.assertEqual(
+            web.aggregate_health("STANDBY", "UNKNOWN"), "UNKNOWN"
         )
 
     def test_dashboard_assets_exist(self):
@@ -221,6 +235,113 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(rows[0]["primary"]["health"], "HEALTHY")
         self.assertIsNone(rows[0]["secondary"])
         self.assertNotIn("ownership", rows[0])
+
+    def test_service_row_reports_standby_for_expected_stopped_side(self):
+        services = [
+            {
+                "id": "home_assistant",
+                "label": "Home Assistant",
+                "primary": {
+                    "label": "Primary",
+                    "probe": {
+                        "type": "http",
+                        "address": "192.0.2.24",
+                        "port": 8123,
+                    },
+                },
+                "secondary": {
+                    "label": "Secondary",
+                    "expected_state": "stopped",
+                    "probe": {
+                        "type": "http",
+                        "address": "192.0.2.34",
+                        "port": 8123,
+                    },
+                },
+            }
+        ]
+        results = {
+            "service:home_assistant:primary": True,
+            "service:home_assistant:secondary": False,
+        }
+
+        row = web.build_service_rows(services, results, {})[0]
+
+        self.assertEqual(row["primary"]["health"], "HEALTHY")
+        self.assertEqual(row["secondary"]["health"], "STANDBY")
+        self.assertIn("expected stopped", row["secondary"]["detail"])
+
+    def test_invalid_expected_state_is_rejected(self):
+        services = [
+            {
+                "id": "home_assistant",
+                "secondary": {
+                    "expected_state": "hibernating",
+                    "probe": {
+                        "type": "http",
+                        "address": "192.0.2.34",
+                        "port": 8123,
+                    },
+                },
+            }
+        ]
+
+        with self.assertRaises(ValueError):
+            web.service_specs({"services": services})
+
+    def test_expected_stopped_hosts_must_be_known(self):
+        config = {
+            "targets": {"proxmox": "192.0.2.20"},
+            "expected_stopped_hosts": ["standby_ha"],
+        }
+
+        with self.assertRaises(ValueError):
+            web.expected_stopped_hosts(config)
+
+    def test_host_row_marks_expected_stopped_side_as_standby(self):
+        services = [
+            {
+                "id": "home_assistant",
+                "label": "Home Assistant",
+                "component": "home_assistant",
+                "primary": {
+                    "label": "Primary",
+                    "probe": {
+                        "type": "http",
+                        "address": "192.0.2.24",
+                        "port": 8123,
+                    },
+                },
+                "secondary": {
+                    "label": "Secondary",
+                    "expected_state": "stopped",
+                    "probe": {
+                        "type": "http",
+                        "address": "192.0.2.34",
+                        "port": 8123,
+                    },
+                },
+            }
+        ]
+        results = {
+            "host:proxmox": True,
+            "host:primary_ha": True,
+            "host:nas": True,
+            "host:standby_ha": False,
+            "service:home_assistant:primary": True,
+            "service:home_assistant:secondary": False,
+        }
+
+        row = web.build_host_row(
+            services,
+            results,
+            {"owner": "PRIMARY"},
+            {"standby_ha"},
+        )
+
+        self.assertEqual(row["primary"]["health"], "HEALTHY")
+        self.assertEqual(row["secondary"]["health"], "STANDBY")
+        self.assertIn("Standby HAOS=STANDBY", row["secondary"]["detail"])
 
     def test_host_row_aggregates_component_services(self):
         services = [

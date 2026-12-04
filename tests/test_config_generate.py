@@ -68,6 +68,26 @@ class DefinitionsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             generate.validate(definitions)
 
+    def test_ser2net_template_uses_full_device_paths(self):
+        definitions = self.valid_definitions()
+        values = generate.values_for(definitions)
+        template = (
+            generate.ROOT
+            / "config/templates/radio-server/ser2net.yaml"
+        ).read_text()
+
+        rendered = generate.render(template, values, "ser2net.yaml")
+
+        self.assertIn(
+            "serialdev,/dev/serial/by-id/usb-SkyConnect,",
+            rendered,
+        )
+        self.assertIn(
+            "serialdev,/dev/serial/by-id/usb-ZBT1,",
+            rendered,
+        )
+        self.assertNotIn("/dev/serial/by-id//dev/serial/by-id", rendered)
+
     def test_monitor_template_renders_generic_services(self):
         definitions = self.valid_definitions()
         values = generate.values_for(definitions)
@@ -87,6 +107,20 @@ class DefinitionsTests(unittest.TestCase):
         self.assertEqual(
             set(rendered["targets"]),
             {"proxmox", "primary_ha", "nas", "standby_ha"},
+        )
+        self.assertEqual(
+            rendered["expected_stopped_hosts"], ["standby_ha"]
+        )
+        self.assertEqual(
+            rendered["services"][0]["secondary"]["expected_state"],
+            "stopped",
+        )
+        self.assertEqual(
+            rendered["services"][1]["secondary"]["expected_state"],
+            "stopped",
+        )
+        self.assertNotIn(
+            "expected_state", rendered["services"][0]["primary"]
         )
         self.assertEqual(
             rendered["services"][0]["primary"]["probe"],

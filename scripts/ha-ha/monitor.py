@@ -29,6 +29,32 @@ if not isinstance(SERVICES, list) or not SERVICES:
         "regenerate /opt/ha-ha/config.json"
     )
 
+EXPECTED_STOPPED_HOSTS = CONFIG.get("expected_stopped_hosts", [])
+if not isinstance(EXPECTED_STOPPED_HOSTS, list) or not all(
+    isinstance(name, str) for name in EXPECTED_STOPPED_HOSTS
+):
+    raise SystemExit(
+        "config.expected_stopped_hosts must be a list of host names; "
+        "regenerate /opt/ha-ha/config.json"
+    )
+
+unknown_hosts = set(EXPECTED_STOPPED_HOSTS) - set(TARGETS)
+if unknown_hosts:
+    raise SystemExit(
+        "config.expected_stopped_hosts contains unknown hosts: "
+        + ", ".join(sorted(unknown_hosts))
+    )
+
+
+def expected_stopped(side_spec):
+    value = side_spec.get("expected_state", "running")
+    if value not in ("running", "stopped"):
+        raise SystemExit(
+            "service expected_state must be 'running' or 'stopped'; "
+            f"got {value!r}"
+        )
+    return value == "stopped"
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s",
@@ -37,14 +63,27 @@ logging.basicConfig(
 
 
 class HealthTracker:
-    def __init__(self, name):
+    def __init__(self, name, expected_stopped=False):
         self.name = name
+        self.expected_stopped = expected_stopped
         self.state = "UNKNOWN"
         self.failures = 0
         self.success_since = None
 
     def update(self, healthy):
         now = time.monotonic()
+
+        if self.expected_stopped and healthy is not True:
+            self.success_since = None
+            self.failures += 1
+
+            if self.state != "STANDBY":
+                self.state = "STANDBY"
+                logging.info(
+                    "%s state changed to STANDBY (expected stopped)",
+                    self.name,
+                )
+            return
 
         if healthy:
             self.failures = 0
@@ -181,10 +220,18 @@ def run_probe(spec):
 
 
 trackers = {
-    "host:proxmox": HealthTracker("Proxmox host"),
-    "host:primary_ha": HealthTracker("Primary HAOS host"),
-    "host:nas": HealthTracker("NAS host"),
-    "host:standby_ha": HealthTracker("Standby HAOS host"),
+    "host:proxmox": HealthTracker(
+        "Proxmox host", "proxmox" in EXPECTED_STOPPED_HOSTS
+    ),
+    "host:primary_ha": HealthTracker(
+        "Primary HAOS host", "primary_ha" in EXPECTED_STOPPED_HOSTS
+    ),
+    "host:nas": HealthTracker(
+        "NAS host", "nas" in EXPECTED_STOPPED_HOSTS
+    ),
+    "host:standby_ha": HealthTracker(
+        "Standby HAOS host", "standby_ha" in EXPECTED_STOPPED_HOSTS
+    ),
 }
 
 ha_service_id = None
@@ -209,7 +256,8 @@ for service in SERVICES:
         ):
             continue
         trackers[f"service:{service_id}:{side}"] = HealthTracker(
-            f"{label} ({side_spec.get('label') or side.title()})"
+            f"{label} ({side_spec.get('label') or side.title()})",
+            expected_stopped(side_spec),
         )
 
 logging.info("Observation-only HA monitor starting")

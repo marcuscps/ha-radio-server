@@ -93,6 +93,41 @@ def http_probe(address, port, timeout):
         return False
 
 
+EXPECTED_STATES = ("running", "stopped")
+
+
+def expected_stopped(side_spec):
+    """Return True when this side is normally stopped.
+
+    A side that is expected to be stopped is reported as STANDBY when the
+    probe does not find it running, instead of UNHEALTHY.
+    """
+    value = side_spec.get("expected_state", "running")
+    if value not in EXPECTED_STATES:
+        raise ValueError(
+            "expected_state must be 'running' or 'stopped'; "
+            f"got {value!r}"
+        )
+    return value == "stopped"
+
+
+def expected_stopped_hosts(config):
+    names = config.get("expected_stopped_hosts", [])
+    if not isinstance(names, list) or not all(
+        isinstance(name, str) for name in names
+    ):
+        raise ValueError(
+            "config.expected_stopped_hosts must be a list of host names"
+        )
+    unknown = set(names) - set(config["targets"])
+    if unknown:
+        raise ValueError(
+            "config.expected_stopped_hosts contains unknown hosts: "
+            + ", ".join(sorted(unknown))
+        )
+    return frozenset(names)
+
+
 def service_specs(config):
     services = config.get("services")
     if not isinstance(services, list) or not services:
@@ -100,6 +135,18 @@ def service_specs(config):
             "config.services must be a non-empty list; "
             "regenerate the monitor configuration"
         )
+
+    for service in services:
+        if not isinstance(service, dict):
+            continue
+        for side in ("primary", "secondary"):
+            side_spec = service.get(side)
+            if (
+                isinstance(side_spec, dict)
+                and isinstance(side_spec.get("probe"), dict)
+            ):
+                expected_stopped(side_spec)
+
     return services
 
 
@@ -214,13 +261,17 @@ def build_service_rows(services, results, components):
                 row[side] = None
                 continue
 
+            stopped = expected_stopped(side_spec)
             status = health(
-                results.get(f"service:{service_id}:{side}")
+                results.get(f"service:{service_id}:{side}"), stopped
             )
+            detail = f"{describe_probe(probe)}: {status}"
+            if stopped:
+                detail += " (expected stopped)"
             row[side] = {
                 "label": side_spec.get("label") or side.title(),
                 "health": status,
-                "detail": f"{describe_probe(probe)}: {status}",
+                "detail": detail,
             }
 
         component = service.get("component")
@@ -239,14 +290,22 @@ def build_service_rows(services, results, components):
     return rows
 
 
-def build_host_row(services, results, controller_data):
+def build_host_row(services, results, controller_data, stopped_hosts=()):
     primary_checks = [
-        ("Proxmox", results.get("host:proxmox")),
-        ("Primary HAOS", results.get("host:primary_ha")),
+        ("Proxmox", results.get("host:proxmox"), "proxmox" in stopped_hosts),
+        (
+            "Primary HAOS",
+            results.get("host:primary_ha"),
+            "primary_ha" in stopped_hosts,
+        ),
     ]
     secondary_checks = [
-        ("NAS", results.get("host:nas")),
-        ("Standby HAOS", results.get("host:standby_ha")),
+        ("NAS", results.get("host:nas"), "nas" in stopped_hosts),
+        (
+            "Standby HAOS",
+            results.get("host:standby_ha"),
+            "standby_ha" in stopped_hosts,
+        ),
     ]
 
     for service in services:
@@ -265,20 +324,23 @@ def build_host_row(services, results, controller_data):
                 isinstance(side_spec, dict)
                 and isinstance(side_spec.get("probe"), dict)
             ):
-                checks.append(
-                    (label, results.get(f"service:{service_id}:{side}"))
-                )
+                checks.append((
+                    label,
+                    results.get(f"service:{service_id}:{side}"),
+                    expected_stopped(side_spec),
+                ))
 
     def summarise(checks):
         return "; ".join(
-            f"{label}={health(value)}" for label, value in checks
+            f"{label}={health(value, stopped)}"
+            for label, value, stopped in checks
         )
 
     primary = aggregate_health(
-        *(health(value) for _, value in primary_checks)
+        *(health(value, stopped) for _, value, stopped in primary_checks)
     )
     secondary = aggregate_health(
-        *(health(value) for _, value in secondary_checks)
+        *(health(value, stopped) for _, value, stopped in secondary_checks)
     )
 
     owner = str(controller_data.get("owner", "UNKNOWN")).lower()
@@ -308,18 +370,24 @@ def build_host_row(services, results, controller_data):
     }
 
 
-def health(value):
+def health(value, expected_stopped=False):
     if value is True:
         return "HEALTHY"
+    if expected_stopped:
+        return "STANDBY"
     if value is False:
         return "UNHEALTHY"
     return "UNKNOWN"
 
 
 def aggregate_health(*values):
-    """AND health values: failure wins; unknown prevents a healthy result."""
+    """AND health values: failure wins, then unknown, then standby."""
     if any(value == "UNHEALTHY" for value in values):
         return "UNHEALTHY"
+    if any(value == "UNKNOWN" for value in values):
+        return "UNKNOWN"
+    if any(value == "STANDBY" for value in values):
+        return "STANDBY"
     if values and all(value == "HEALTHY" for value in values):
         return "HEALTHY"
     return "UNKNOWN"
@@ -430,6 +498,7 @@ def collect_status():
     config = read_config()
     targets = config["targets"]
     services = service_specs(config)
+    stopped_hosts = expected_stopped_hosts(config)
     timeout = config["probe_timeout_seconds"]
 
     interface = config["interface"]
@@ -489,7 +558,9 @@ def collect_status():
 
     return {
         "services": [
-            build_host_row(services, results, controller_data),
+            build_host_row(
+                services, results, controller_data, stopped_hosts
+            ),
             *build_service_rows(services, results, components),
         ],
         "generated_at": datetime.now(timezone.utc).isoformat(),

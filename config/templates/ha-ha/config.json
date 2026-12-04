@@ -11,6 +11,7 @@
     "nas": "{{addresses.nas}}",
     "standby_ha": "{{addresses.standby_ha}}"
   },
+  "expected_stopped_hosts": ["standby_ha"],
   "ha_http_port": {{ports.ha_http}},
   "probe_timeout_seconds": 3,
   "services": [
@@ -28,6 +29,7 @@
       },
       "secondary": {
         "label": "Secondary",
+        "expected_state": "stopped",
         "probe": {
           "type": "http",
           "address": "{{endpoints.secondary_npm}}",
@@ -49,6 +51,7 @@
       },
       "secondary": {
         "label": "Secondary",
+        "expected_state": "stopped",
         "probe": {
           "type": "http",
           "address": "{{addresses.standby_ha}}",

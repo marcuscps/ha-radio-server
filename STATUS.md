@@ -47,6 +47,8 @@ The monitor has no failover, fencing, radio or VM-control actions enabled.
 
 The monitor is deployed as `ha-ha-monitor.service`, running under the dedicated unprivileged `ha-monitor` account. The service is enabled at boot and configured to restart on failure. Its systemd unit applies capability, filesystem, device and privilege restrictions. On 1 December 2026, the service was observed running and all six monitored targets transitioned to HEALTHY. This verifies observation-only monitoring, not failover behaviour.
 
+The standby HAOS host and the NPM and Home Assistant secondary sides are currently configured as expected stopped. While they remain stopped, the dashboard reports them as `STANDBY` rather than `UNHEALTHY`. Before promoting the standby, set those sides back to `expected_state: "running"` and remove `standby_ha` from `expected_stopped_hosts`.
+
 ## 2. Host status
 
 ### Proxmox / Beelink

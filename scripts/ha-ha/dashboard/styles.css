@@ -98,8 +98,21 @@ h2 {
   background: #e7b84f;
 }
 
+.health-line.STANDBY {
+  background: #4f9ed1;
+}
+
 .health-line.unmonitored {
   background: #2f3b47;
+}
+
+.legend {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.legend .unmonitored {
+  color: #65717d;
 }
 
 .rocker {
@@ -197,6 +210,10 @@ h2 {
 .NOT_VERIFIED,
 .NOT_INITIALISED {
   color: #f3c969;
+}
+
+.STANDBY {
+  color: #6fb6e0;
 }
 
 small,

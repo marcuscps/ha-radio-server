@@ -171,13 +171,20 @@ The service list is data-driven. Each side declares a probe of type `http`, `tcp
 |---|---|---|
 | NginX Proxy Manager | HTTP on Proxmox port 81 | HTTP on NAS port 81 |
 | Home Assistant | HTTP on primary HAOS port 8123 | HTTP on standby HAOS port 8123 |
-| Inadyn | DNS resolution of `bonitoes.ddns.net` | Not independently probed |
+| Inadyn | DNS resolution of `ha.bonitoes.xyz` | Not independently probed |
 
 A `dns` probe can optionally include an `expect` address; when present, the record must resolve to that address. Without it, successful resolution is treated as healthy.
 
+Each service side can also declare `expected_state`:
+
+- `"running"` (default) — a failed probe is `UNHEALTHY`.
+- `"stopped"` — the side is normally stopped, so a failed or indeterminate probe is reported as `STANDBY` instead of `UNHEALTHY`. If the probe succeeds, the side is reported as `HEALTHY`.
+
+Host targets use the same idea through the optional `expected_stopped_hosts` list, which names entries in `targets` that are normally stopped. In the current topology the standby HAOS host is listed there, together with the NPM and Home Assistant secondary sides. When those instances are promoted, remove `expected_state` (or set it to `"running"`) and remove the host from `expected_stopped_hosts` so that a missing probe becomes a real fault.
+
 The `services` list is required and must be non-empty. There is no built-in fallback: a configuration without services is rejected rather than silently monitoring less than intended.
 
-Inadyn runs as an LXC on Proxmox and as a Docker container on the NAS. Both instances use the same no-ip.com configuration and maintain the same `bonitoes.ddns.net` record, and they do not listen on a port. The monitor therefore performs one shared DNS check rather than pretending to distinguish the two instances. This verifies the observable result of the service; it does not prove that either daemon is running when the record is unchanged. For independent per-instance health, give each instance its own DDNS record or a small HTTP/TCP health endpoint and split the service into two probed sides. A `tcp` or `http` probe can be substituted in configuration if a management endpoint is added later.
+Inadyn runs as an LXC on Proxmox and as a Docker container on the NAS. Both instances use the same configuration and maintain the same `ha.bonitoes.xyz` record, and they do not listen on a port. The monitor therefore performs one shared DNS check rather than pretending to distinguish the two instances. This verifies the observable result of the service; it does not prove that either daemon is running when the record is unchanged. For independent per-instance health, give each instance its own DDNS record or a small HTTP/TCP health endpoint and split the service into two probed sides. A `tcp` or `http` probe can be substituted in configuration if a management endpoint is added later.
 
 Current configuration includes:
 - 5-second monitoring interval.
