@@ -70,6 +70,10 @@ h2 {
   padding-top: 18px;
 }
 
+.switch-row.single-row .single-cell {
+  grid-column: 2 / -1;
+}
+
 .switch-header {
   padding-top: 0;
   color: #aab7c4;

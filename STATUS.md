@@ -43,6 +43,7 @@ Its configured checks include:
 - NAS host.
 - Standby HAOS host and HTTP endpoint.
 - Inadyn instance state on Proxmox and the NAS through the read-only probe agents.
+- The Frigate Docker container on the NAS, as a single-instance service.
 - The shared Inadyn DDNS record.
 
 The monitor has no failover, fencing, radio or VM-control actions enabled.
@@ -135,6 +136,7 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [x] Static dashboard assets with a read-only service health and ownership view.
 - [x] Read-only VIP ownership detection by ARP/neighbour MAC comparison.
 - [x] Read-only radio ownership status collector for the unprivileged dashboard.
+- [x] Single-instance service rows for non-redundant services such as Frigate.
 - [x] Configuration generator and non-disruptive `install.sh`.
 - [x] NAS-to-Proxmox restricted fencing wrapper prepared.
 - [x] NAS NFS export and Pi write test.
@@ -165,6 +167,7 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [x] Deploy and verify the observation-only monitor service.
 - [x] Install the probe agent on Proxmox and the NAS, restricted to the Pi's address.
 - [ ] Deploy the updated dashboard assets, `install.sh`, VIP detection and radio status collector to the Pi.
+- [ ] Add the `frigate` Docker target to `/etc/ha-probe-agent/config.json` on the NAS and restart the agent.
 - [ ] Verify observed HA and NPM VIP ownership against the live network.
 - [ ] Verify the radio status collector reports the live recorded owner and firewall set.
 - [ ] Design and review Keepalived election configuration.

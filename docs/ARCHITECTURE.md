@@ -197,7 +197,7 @@ Some services have no network endpoint to probe. Inadyn is the current example: 
 - Source: `scripts/agent/probe_agent.py`.
 - Systemd unit: `systemd/agent/ha-probe-agent.service`.
 - Configuration: `/etc/ha-probe-agent/config.json`, owned by root.
-- Example configurations: `config/agent/proxmox.example.json` and `config/agent/nas.example.json`.
+- Example configurations: `config/agent/proxmox.example.json` and `config/agent/nas.example.json`. The NAS example includes the single-instance `frigate` Docker container.
 - Installer: `scripts/agent/install-agent.sh --config FILE`.
 
 The agent binds to the address and port in its configuration (port 8099 in the examples) and exposes:
@@ -232,6 +232,8 @@ The Pi uses an `agent` probe:
 ```
 
 A `stopped` result is `UNHEALTHY` for an expected-running side and `STANDBY` for a side with `expected_state: "stopped"`. An unreachable agent or an unknown target is `UNKNOWN`.
+
+Services that exist on only one host use `"single": true` with one `primary` side. The dashboard renders a single health cell, omits the ownership rocker and the empty secondary cell, and the service does not contribute to the HA host-switch summary unless it also declares a `component`. Frigate is the first example; a future NextCloud entry can use the same shape.
 
 Current configuration includes:
 - 5-second monitoring interval.

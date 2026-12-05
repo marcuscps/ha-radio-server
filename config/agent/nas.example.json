@@ -6,6 +6,10 @@
     "inadyn-secondary": {
       "type": "docker",
       "name": "inadyn-secondary"
+    },
+    "frigate": {
+      "type": "docker",
+      "name": "frigate"
     }
   }
 }

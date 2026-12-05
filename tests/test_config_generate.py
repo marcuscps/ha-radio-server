@@ -220,6 +220,7 @@ class DefinitionsTests(unittest.TestCase):
                 "inadyn",
                 "nginx_proxy_manager",
                 "home_assistant",
+                "frigate",
                 "inadyn_ddns",
             ],
         )
@@ -290,12 +291,24 @@ class DefinitionsTests(unittest.TestCase):
             rendered["services"][2]["secondary"]["expected_state"],
             "stopped",
         )
+        self.assertTrue(rendered["services"][3]["single"])
+        self.assertEqual(rendered["services"][3]["label"], "Frigate")
         self.assertEqual(
             rendered["services"][3]["primary"]["probe"],
-            {"type": "dns", "name": "ha.example.net"},
+            {
+                "type": "agent",
+                "address": "192.0.2.30",
+                "port": 8099,
+                "target": "frigate",
+            },
         )
         self.assertNotIn("secondary", rendered["services"][3])
-        self.assertTrue(rendered["services"][3]["separator"])
+        self.assertEqual(
+            rendered["services"][4]["primary"]["probe"],
+            {"type": "dns", "name": "ha.example.net"},
+        )
+        self.assertNotIn("secondary", rendered["services"][4])
+        self.assertTrue(rendered["services"][4]["separator"])
 
 
 if __name__ == "__main__":

@@ -97,6 +97,20 @@
       }
     },
     {
+      "id": "frigate",
+      "label": "Frigate",
+      "single": true,
+      "primary": {
+        "label": "NAS container",
+        "probe": {
+          "type": "agent",
+          "address": "{{addresses.nas}}",
+          "port": 8099,
+          "target": "frigate"
+        }
+      }
+    },
+    {
       "id": "inadyn_ddns",
       "label": "Inadyn DDNS record",
       "separator": true,
