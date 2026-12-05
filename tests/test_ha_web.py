@@ -251,13 +251,12 @@ class DashboardTests(unittest.TestCase):
         self.assertIsNone(rows[0]["secondary"])
         self.assertNotIn("ownership", rows[0])
 
-    def test_service_row_marks_a_single_instance(self):
+    def test_secondary_only_service_reports_in_the_nas_column(self):
         services = [
             {
                 "id": "frigate",
                 "label": "Frigate",
-                "single": True,
-                "primary": {
+                "secondary": {
                     "label": "NAS container",
                     "probe": {
                         "type": "agent",
@@ -268,24 +267,14 @@ class DashboardTests(unittest.TestCase):
                 },
             }
         ]
-        results = {"service:frigate:primary": True}
+        results = {"service:frigate:secondary": True}
 
         row = web.build_service_rows(services, results, {})[0]
 
-        self.assertTrue(row["single"])
-        self.assertEqual(row["primary"]["label"], "NAS container")
-        self.assertEqual(row["primary"]["health"], "HEALTHY")
-        self.assertIsNone(row["secondary"])
+        self.assertIsNone(row["primary"])
+        self.assertEqual(row["secondary"]["label"], "NAS container")
+        self.assertEqual(row["secondary"]["health"], "HEALTHY")
         self.assertNotIn("ownership", row)
-
-    def test_single_instance_rows_use_one_health_cell(self):
-        scripts = (DASHBOARD / "ui.js").read_text()
-        styles = (DASHBOARD / "styles.css").read_text()
-
-        self.assertIn("service.single", scripts)
-        self.assertIn("single-row", scripts)
-        self.assertIn("single-cell", scripts)
-        self.assertIn(".switch-row.single-row .single-cell", styles)
 
     def test_service_row_reports_standby_for_expected_stopped_side(self):
         services = [

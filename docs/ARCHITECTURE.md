@@ -233,7 +233,7 @@ The Pi uses an `agent` probe:
 
 A `stopped` result is `UNHEALTHY` for an expected-running side and `STANDBY` for a side with `expected_state: "stopped"`. An unreachable agent or an unknown target is `UNKNOWN`.
 
-Services that exist on only one host use `"single": true` with one `primary` side. The dashboard renders a single health cell, omits the ownership rocker and the empty secondary cell, and the service does not contribute to the HA host-switch summary unless it also declares a `component`. Frigate is the first example; a future NextCloud entry can use the same shape.
+Services that exist on only one host declare only the side for that host. For example, a NAS-hosted service uses only a `secondary` side, so its health appears in the NAS column and the Primary side stays unprobed. The service does not contribute to the HA host-switch summary unless it also declares a `component`. Frigate is the first example; a future NextCloud entry can use the same shape.
 
 Current configuration includes:
 - 5-second monitoring interval.

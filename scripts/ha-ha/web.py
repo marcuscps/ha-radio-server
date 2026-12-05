@@ -426,8 +426,6 @@ def build_service_rows(services, results, components):
         }
         if service.get("separator") is True:
             row["separator"] = True
-        if service.get("single") is True:
-            row["single"] = True
 
         for side in ("primary", "secondary"):
             side_spec = service.get(side)

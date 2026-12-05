@@ -291,10 +291,10 @@ class DefinitionsTests(unittest.TestCase):
             rendered["services"][2]["secondary"]["expected_state"],
             "stopped",
         )
-        self.assertTrue(rendered["services"][3]["single"])
         self.assertEqual(rendered["services"][3]["label"], "Frigate")
+        self.assertNotIn("primary", rendered["services"][3])
         self.assertEqual(
-            rendered["services"][3]["primary"]["probe"],
+            rendered["services"][3]["secondary"]["probe"],
             {
                 "type": "agent",
                 "address": "192.0.2.30",
@@ -302,7 +302,6 @@ class DefinitionsTests(unittest.TestCase):
                 "target": "frigate",
             },
         )
-        self.assertNotIn("secondary", rendered["services"][3])
         self.assertEqual(
             rendered["services"][4]["primary"]["probe"],
             {"type": "dns", "name": "ha.example.net"},

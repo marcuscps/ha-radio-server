@@ -99,8 +99,7 @@
     {
       "id": "frigate",
       "label": "Frigate",
-      "single": true,
-      "primary": {
+      "secondary": {
         "label": "NAS container",
         "probe": {
           "type": "agent",

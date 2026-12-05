@@ -88,22 +88,12 @@ function renderServices(container, services) {
       if (previousRow) previousRow.classList.add("no-border");
     }
     row.setAttribute("role", "row");
-    if (service.single) {
-      row.classList.add("single-row");
-      const cell = serviceCell(service.primary);
-      cell.classList.add("single-cell");
-      row.append(
-        element("div", "switch-label", service.label),
-        cell,
-      );
-    } else {
-      row.append(
-        element("div", "switch-label", service.label),
-        serviceCell(service.primary),
-        rocker(service.ownership),
-        serviceCell(service.secondary),
-      );
-    }
+    row.append(
+      element("div", "switch-label", service.label),
+      serviceCell(service.primary),
+      rocker(service.ownership),
+      serviceCell(service.secondary),
+    );
     container.append(row);
     previousRow = row;
   }
