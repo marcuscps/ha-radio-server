@@ -220,6 +220,8 @@ class DefinitionsTests(unittest.TestCase):
                 "inadyn",
                 "nginx_proxy_manager",
                 "home_assistant",
+                "nextcloud",
+                "nextcloud_mariadb",
                 "frigate",
                 "inadyn_ddns",
             ],
@@ -291,10 +293,34 @@ class DefinitionsTests(unittest.TestCase):
             rendered["services"][2]["secondary"]["expected_state"],
             "stopped",
         )
-        self.assertEqual(rendered["services"][3]["label"], "Frigate")
+        self.assertEqual(rendered["services"][3]["label"], "NextCloud")
         self.assertNotIn("primary", rendered["services"][3])
         self.assertEqual(
             rendered["services"][3]["secondary"]["probe"],
+            {
+                "type": "agent",
+                "address": "192.0.2.30",
+                "port": 8099,
+                "target": "nextcloud",
+            },
+        )
+        self.assertEqual(
+            rendered["services"][4]["label"], "NextCloud database"
+        )
+        self.assertNotIn("primary", rendered["services"][4])
+        self.assertEqual(
+            rendered["services"][4]["secondary"]["probe"],
+            {
+                "type": "agent",
+                "address": "192.0.2.30",
+                "port": 8099,
+                "target": "nextcloud-mariadb",
+            },
+        )
+        self.assertEqual(rendered["services"][5]["label"], "Frigate")
+        self.assertNotIn("primary", rendered["services"][5])
+        self.assertEqual(
+            rendered["services"][5]["secondary"]["probe"],
             {
                 "type": "agent",
                 "address": "192.0.2.30",
@@ -303,11 +329,11 @@ class DefinitionsTests(unittest.TestCase):
             },
         )
         self.assertEqual(
-            rendered["services"][4]["primary"]["probe"],
+            rendered["services"][6]["primary"]["probe"],
             {"type": "dns", "name": "ha.example.net"},
         )
-        self.assertNotIn("secondary", rendered["services"][4])
-        self.assertTrue(rendered["services"][4]["separator"])
+        self.assertNotIn("secondary", rendered["services"][6])
+        self.assertTrue(rendered["services"][6]["separator"])
 
 
 if __name__ == "__main__":

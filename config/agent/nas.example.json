@@ -10,6 +10,14 @@
     "frigate": {
       "type": "docker",
       "name": "frigate-frigate-1"
+    },
+    "nextcloud": {
+      "type": "docker",
+      "name": "nextcloud"
+    },
+    "nextcloud-mariadb": {
+      "type": "docker",
+      "name": "nextcloud-mariadb"
     }
   }
 }

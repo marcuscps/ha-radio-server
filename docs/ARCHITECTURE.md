@@ -197,7 +197,7 @@ Some services have no network endpoint to probe. Inadyn is the current example: 
 - Source: `scripts/agent/probe_agent.py`.
 - Systemd unit: `systemd/agent/ha-probe-agent.service`.
 - Configuration: `/etc/ha-probe-agent/config.json`, owned by root.
-- Example configurations: `config/agent/proxmox.example.json` and `config/agent/nas.example.json`. The NAS example includes the single-instance `frigate` Docker container.
+- Example configurations: `config/agent/proxmox.example.json` and `config/agent/nas.example.json`. The NAS example includes the single-instance `frigate`, `nextcloud` and `nextcloud-mariadb` Docker containers.
 - Installer: `scripts/agent/install-agent.sh --config FILE`.
 
 A `docker` target's `name` must match `docker inspect` exactly. A Compose-created container is often named `<project>-<service>-1` (for example `frigate-frigate-1`), not just `frigate`.
@@ -235,7 +235,7 @@ The Pi uses an `agent` probe:
 
 A `stopped` result is `UNHEALTHY` for an expected-running side and `STANDBY` for a side with `expected_state: "stopped"`. An unreachable agent or an unknown target is `UNKNOWN`.
 
-Services that exist on only one host declare only the side for that host. For example, a NAS-hosted service uses only a `secondary` side, so its health appears in the NAS column and the Primary side stays unprobed. The service does not contribute to the HA host-switch summary unless it also declares a `component`. Frigate is the first example; a future NextCloud entry can use the same shape.
+Services that exist on only one host declare only the side for that host. For example, a NAS-hosted service uses only a `secondary` side, so its health appears in the NAS column and the Primary side stays unprobed. The service does not contribute to the HA host-switch summary unless it also declares a `component`. Frigate, NextCloud and the NextCloud MariaDB container all use this shape. NextCloud and its database are separate rows so a database failure is distinguishable from an application failure.
 
 Current configuration includes:
 - 5-second monitoring interval.

@@ -97,6 +97,32 @@
       }
     },
     {
+      "id": "nextcloud",
+      "label": "NextCloud",
+      "secondary": {
+        "label": "NAS container",
+        "probe": {
+          "type": "agent",
+          "address": "{{addresses.nas}}",
+          "port": 8099,
+          "target": "nextcloud"
+        }
+      }
+    },
+    {
+      "id": "nextcloud_mariadb",
+      "label": "NextCloud database",
+      "secondary": {
+        "label": "NAS container",
+        "probe": {
+          "type": "agent",
+          "address": "{{addresses.nas}}",
+          "port": 8099,
+          "target": "nextcloud-mariadb"
+        }
+      }
+    },
+    {
       "id": "frigate",
       "label": "Frigate",
       "secondary": {
