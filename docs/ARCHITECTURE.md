@@ -295,7 +295,7 @@ The dashboard runs as `ha-ha-web.service`:
 - Runtime script: `/opt/ha-ha/web.py`.
 - Static assets: `scripts/ha-ha/dashboard/` deployed as `/opt/ha-ha/dashboard/`.
 - Dashboard firewall source: rendered from `config/templates/ha-ha/ha-dashboard.nft`; installed as `/etc/ha-dashboard.nft`.
-- The firewall allows loopback and the sources in `endpoints.dashboard_clients`, which defaults to the two NPM addresses. Set it in `DEFS.json` to allow direct management access.
+- The firewall allows loopback, the sources in `endpoints.dashboard_clients` (which defaults to the two NPM addresses), and always the VPN client network `192.168.3.0/24`. Set `dashboard_clients` in `DEFS.json` to allow additional direct management access; the VPN network is appended by the generator and cannot be removed.
 - The page loads only same-origin HTML, CSS and ES modules. The Content-Security-Policy disallows inline scripts and styles.
 - `POST` is rejected with HTTP 405; the service cannot switch or control infrastructure.
 

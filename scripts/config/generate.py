@@ -45,6 +45,10 @@ OPTIONAL_KEYS = {
 
 PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}")
 
+# Always allowed to reach the dashboard, in addition to the configured
+# dashboard_clients. This is the VPN client network.
+ALWAYS_ALLOWED_DASHBOARD_CLIENTS = ("192.168.3.0/24",)
+
 
 def fail(message):
     raise ValueError(message)
@@ -143,6 +147,21 @@ def validate(defs):
             fail(f"names.{name} is not a valid hostname: {value}")
 
 
+def dashboard_clients(value):
+    """Return configured clients plus the always-allowed VPN network."""
+    clients = []
+    for client in value.split(","):
+        client = client.strip()
+        if client and client not in clients:
+            clients.append(client)
+
+    for client in ALWAYS_ALLOWED_DASHBOARD_CLIENTS:
+        if client not in clients:
+            clients.append(client)
+
+    return ", ".join(clients)
+
+
 def values_for(defs):
     values = {}
     for section, entries in defs.items():
@@ -155,6 +174,9 @@ def values_for(defs):
             for name in ("primary_npm", "secondary_npm")
         )
 
+    values["endpoints.dashboard_clients"] = dashboard_clients(
+        values["endpoints.dashboard_clients"]
+    )
     values.setdefault("endpoints.npm_vip", "")
 
     return values

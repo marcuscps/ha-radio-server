@@ -138,7 +138,7 @@ class DefinitionsTests(unittest.TestCase):
 
         self.assertEqual(
             values["endpoints.dashboard_clients"],
-            "192.0.2.21, 192.0.2.31",
+            "192.0.2.21, 192.0.2.31, 192.168.3.0/24",
         )
 
         nft_source = (
@@ -148,6 +148,7 @@ class DefinitionsTests(unittest.TestCase):
 
         self.assertIn("192.0.2.21", nft)
         self.assertIn("192.0.2.31", nft)
+        self.assertIn("192.168.3.0/24", nft)
 
     def test_dashboard_clients_override_npm_addresses(self):
         definitions = self.valid_definitions()
@@ -160,7 +161,30 @@ class DefinitionsTests(unittest.TestCase):
         nft = generate.render(nft_source, values, "ha-dashboard.nft")
 
         self.assertIn("192.0.2.0/24", nft)
+        self.assertIn("192.168.3.0/24", nft)
         self.assertNotIn("192.0.2.21", nft)
+
+    def test_dashboard_clients_always_include_vpn_clients(self):
+        definitions = self.valid_definitions()
+        definitions["endpoints"]["dashboard_clients"] = "192.0.2.21"
+        values = generate.values_for(definitions)
+
+        self.assertEqual(
+            values["endpoints.dashboard_clients"],
+            "192.0.2.21, 192.168.3.0/24",
+        )
+
+    def test_dashboard_clients_do_not_duplicate_the_vpn_network(self):
+        definitions = self.valid_definitions()
+        definitions["endpoints"]["dashboard_clients"] = (
+            "192.0.2.21, 192.168.3.0/24"
+        )
+        values = generate.values_for(definitions)
+
+        self.assertEqual(
+            values["endpoints.dashboard_clients"],
+            "192.0.2.21, 192.168.3.0/24",
+        )
 
     def test_npm_vip_is_optional(self):
         definitions = self.valid_definitions()
