@@ -200,6 +200,8 @@ Some services have no network endpoint to probe. Inadyn is the current example: 
 - Example configurations: `config/agent/proxmox.example.json` and `config/agent/nas.example.json`. The NAS example includes the single-instance `frigate` Docker container.
 - Installer: `scripts/agent/install-agent.sh --config FILE`.
 
+A `docker` target's `name` must match `docker inspect` exactly. A Compose-created container is often named `<project>-<service>-1` (for example `frigate-frigate-1`), not just `frigate`.
+
 The agent binds to the address and port in its configuration (port 8099 in the examples) and exposes:
 
 - `GET /healthz` — agent liveness.

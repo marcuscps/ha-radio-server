@@ -9,7 +9,7 @@
     },
     "frigate": {
       "type": "docker",
-      "name": "frigate"
+      "name": "frigate-frigate-1"
     }
   }
 }
