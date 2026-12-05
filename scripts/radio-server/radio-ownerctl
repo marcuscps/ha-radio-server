@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 
 BASE = "/opt/radio-ownership"
 CONFIG = BASE + "/config.json"
@@ -242,46 +243,92 @@ def validate_config(config, state):
         raise RuntimeError("Invalid recorded owner")
 
 
-def status(config, state):
-    print("Recorded owner:", state.get("owner") or "none")
-
+def collect_status(config, state):
     load, active = service_status()
-    print("ser2net load state:", load)
-    print("ser2net active state:", active)
+    data = {
+        "recorded_owner": state.get("owner"),
+        "ser2net_load_state": load,
+        "ser2net_active_state": active,
+        "firewall_owner_ips": [],
+        "expected_owner_ip": None,
+        "owner_consistent": None,
+        "sessions": [],
+        "errors": [],
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+    }
 
     try:
         elements = firewall_elements(config["ports"])
-        print("Firewall owner IPs:", ", ".join(sorted(elements)) or "none")
+        data["firewall_owner_ips"] = sorted(elements)
 
         recorded = state.get("owner")
         expected = (
             {config["owners"][recorded]}
             if recorded is not None else set()
         )
-
-        if elements != expected:
-            print("WARNING: Recorded owner and firewall owner do not match")
+        data["expected_owner_ip"] = (
+            next(iter(expected)) if expected else None
+        )
+        data["owner_consistent"] = elements == expected
     except Exception as e:
-        print("Firewall validation ERROR:", e)
-
-    print("Radio sessions:")
-    found = False
+        data["errors"].append("Firewall validation ERROR: " + str(e))
 
     for name, ip in config["owners"].items():
         for port in config["ports"]:
             try:
                 s = sessions(ip, port)
             except Exception as e:
-                print(name, ip, "port", port, "query ERROR:", e)
-                found = True
+                data["errors"].append(
+                    f"{name} {ip} port {port} query ERROR: {e}"
+                )
                 continue
 
             if s:
-                found = True
-                print(name, ip, "port", port, s)
+                data["sessions"].append({
+                    "owner": name,
+                    "ip": ip,
+                    "port": port,
+                    "sessions": s,
+                })
 
-    if not found:
+    return data
+
+
+def print_status(data):
+    print("Recorded owner:", data["recorded_owner"] or "none")
+    print("ser2net load state:", data["ser2net_load_state"])
+    print("ser2net active state:", data["ser2net_active_state"])
+    print(
+        "Firewall owner IPs:",
+        ", ".join(data["firewall_owner_ips"]) or "none",
+    )
+
+    if data["owner_consistent"] is False:
+        print("WARNING: Recorded owner and firewall owner do not match")
+
+    for error in data["errors"]:
+        print(error)
+
+    print("Radio sessions:")
+    if not data["sessions"]:
         print("None")
+
+    for session in data["sessions"]:
+        print(
+            session["owner"],
+            session["ip"],
+            "port",
+            session["port"],
+            session["sessions"],
+        )
+
+
+def status(config, state, as_json=False):
+    data = collect_status(config, state)
+    if as_json:
+        print(json.dumps(data, sort_keys=True))
+    else:
+        print_status(data)
 
 
 def main():
@@ -295,10 +342,15 @@ def main():
         "takeover-primary", "takeover-standby"
     }
 
-    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+    if len(sys.argv) not in (2, 3) or sys.argv[1] not in commands:
         sys.exit("Invalid command.")
 
     command_name = sys.argv[1]
+    as_json = False
+    if len(sys.argv) == 3:
+        if command_name != "status" or sys.argv[2] != "--json":
+            sys.exit("Invalid option.")
+        as_json = True
 
     os.chown(LOCK, 0, 0)
     os.chmod(LOCK, 0o600)
@@ -311,7 +363,7 @@ def main():
         validate_config(config, state)
 
         if command_name == "status":
-            status(config, state)
+            status(config, state, as_json)
             return
 
         owner = (

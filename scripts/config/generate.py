@@ -40,7 +40,7 @@ EXPECTED_KEYS = {
 }
 
 OPTIONAL_KEYS = {
-    "endpoints": {"dashboard_clients"},
+    "endpoints": {"dashboard_clients", "npm_vip"},
 }
 
 PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}")
@@ -98,6 +98,14 @@ def validate(defs):
                         f"IPv4 address or network: {client}"
                     )
             continue
+        if name == "npm_vip":
+            if not isinstance(value, str) or not value:
+                fail("endpoints.npm_vip must be an IPv4 address string")
+            try:
+                ipaddress.IPv4Address(value)
+            except ipaddress.AddressValueError:
+                fail(f"endpoints.npm_vip is not a valid IPv4 address: {value}")
+            continue
         if not isinstance(value, str):
             fail(f"endpoints.{name} must be an IPv4 address string")
         try:
@@ -146,6 +154,8 @@ def values_for(defs):
             str(values[f"endpoints.{name}"])
             for name in ("primary_npm", "secondary_npm")
         )
+
+    values.setdefault("endpoints.npm_vip", "")
 
     return values
 

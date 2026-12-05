@@ -16,9 +16,12 @@ function element(tag, className, text) {
 function factList(container, entries) {
   container.replaceChildren();
   for (const [label, value] of Object.entries(entries)) {
+    const structured = value && typeof value === "object";
+    const text = structured ? value.text : value;
+    const status = structured ? value.status : value;
     const row = element("div", "item");
     row.append(element("span", null, label));
-    row.append(element("strong", `status ${statusClass(value)}`, value));
+    row.append(element("strong", `status ${statusClass(status)}`, text));
     container.append(row);
   }
 }
@@ -76,9 +79,14 @@ function renderServices(container, services) {
   );
 
   container.replaceChildren(header);
+  let previousRow = null;
   for (const service of services) {
     const row = element("div", "switch-row");
     if (service.id === "host") row.classList.add("host-row");
+    if (service.separator) {
+      row.classList.add("separator-row");
+      if (previousRow) previousRow.classList.add("no-border");
+    }
     row.setAttribute("role", "row");
     row.append(
       element("div", "switch-label", service.label),
@@ -87,6 +95,7 @@ function renderServices(container, services) {
       serviceCell(service.secondary),
     );
     container.append(row);
+    previousRow = row;
   }
 }
 

@@ -61,6 +61,15 @@ h2 {
   border-bottom: 4px double #526170;
 }
 
+.switch-row.no-border {
+  border-bottom: 0;
+}
+
+.switch-row.separator-row {
+  border-top: 4px double #526170;
+  padding-top: 18px;
+}
+
 .switch-header {
   padding-top: 0;
   color: #aab7c4;

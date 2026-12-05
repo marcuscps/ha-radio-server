@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 3 December 2026
+Last updated: 4 December 2026
 
 This document distinguishes observed facts from planned work. It is not evidence that untested failover behaviour works.
 
@@ -50,6 +50,12 @@ The monitor has no failover, fencing, radio or VM-control actions enabled.
 The monitor is deployed as `ha-ha-monitor.service`, running under the dedicated unprivileged `ha-monitor` account. The service is enabled at boot and configured to restart on failure. Its systemd unit applies capability, filesystem, device and privilege restrictions. On 1 December 2026, the service was observed running and all six monitored targets transitioned to HEALTHY. This verifies observation-only monitoring, not failover behaviour.
 
 The standby HAOS host and the NPM, Home Assistant and Inadyn secondary sides are currently configured as expected stopped. While they remain stopped, the dashboard reports them as `STANDBY` rather than `UNHEALTHY`. An indeterminate probe is reported as `UNKNOWN`, not `STANDBY`, so an unreachable probe agent cannot disguise a change. Before promoting the standby, set those sides back to `expected_state: "running"` and remove `standby_ha` from `expected_stopped_hosts`.
+
+The dashboard also reports observed infrastructure ownership:
+
+- HA and NPM VIP ownership is inferred from ARP/neighbour MAC comparison, not from a control path. It reports the detected side and MAC, and flags a side that disagrees with the recorded owner.
+- Radio ownership is published by the root `ha-radio-status.timer`, which runs `radio-ownerctl status --json` every 10 seconds and writes `/var/lib/ha-resilience/radio-status.json` for the unprivileged dashboard.
+- Neither path can acquire, release or transfer ownership.
 
 ## 2. Host status
 
@@ -127,6 +133,8 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [x] Generic HTTP, TCP and DNS service probes.
 - [x] Read-only host probe agent for Proxmox and NAS container, LXC, systemd, process and ping state.
 - [x] Static dashboard assets with a read-only service health and ownership view.
+- [x] Read-only VIP ownership detection by ARP/neighbour MAC comparison.
+- [x] Read-only radio ownership status collector for the unprivileged dashboard.
 - [x] Configuration generator and non-disruptive `install.sh`.
 - [x] NAS-to-Proxmox restricted fencing wrapper prepared.
 - [x] NAS NFS export and Pi write test.
@@ -155,8 +163,10 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 ### HA resilience
 
 - [x] Deploy and verify the observation-only monitor service.
-- [ ] Install the probe agent on Proxmox and the NAS, restricted to the Pi's address.
-- [ ] Deploy the updated dashboard assets, `install.sh` and Inadyn probe configuration to the Pi.
+- [x] Install the probe agent on Proxmox and the NAS, restricted to the Pi's address.
+- [ ] Deploy the updated dashboard assets, `install.sh`, VIP detection and radio status collector to the Pi.
+- [ ] Verify observed HA and NPM VIP ownership against the live network.
+- [ ] Verify the radio status collector reports the live recorded owner and firewall set.
 - [ ] Design and review Keepalived election configuration.
 - [ ] Implement guest-level fencing orchestration.
 - [ ] Validate NAS-to-Proxmox fencing in a controlled maintenance window.

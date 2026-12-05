@@ -2,6 +2,7 @@ import importlib.util
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -637,6 +638,197 @@ class DashboardTests(unittest.TestCase):
             web.probe_value({"type": "carrier-pigeon"}, 3)
         )
         self.assertIsNone(web.probe_value(None, 3))
+
+    def test_arp_mac_pings_before_reading_the_neighbour_table(self):
+        with patch.object(
+            web, "ping", return_value=True
+        ) as ping, patch.object(
+            web, "read_neighbor", return_value="aa:bb:cc:dd:ee:01"
+        ) as neighbour:
+            self.assertEqual(
+                web.arp_mac("192.0.2.14"), "aa:bb:cc:dd:ee:01"
+            )
+
+        ping.assert_called_once_with("192.0.2.14")
+        neighbour.assert_called_once_with("192.0.2.14")
+
+    def test_vip_owner_matches_the_vip_mac_to_a_side(self):
+        macs = {
+            "192.0.2.14": "aa:bb:cc:dd:ee:01",
+            "192.0.2.24": "aa:bb:cc:dd:ee:01",
+            "192.0.2.34": "aa:bb:cc:dd:ee:02",
+        }
+
+        with patch.object(
+            web, "arp_mac", side_effect=lambda address: macs.get(address)
+        ):
+            result = web.vip_owner({
+                "address": "192.0.2.14",
+                "primary": "192.0.2.24",
+                "secondary": "192.0.2.34",
+            })
+
+        self.assertEqual(
+            result, {"owner": "primary", "mac": "aa:bb:cc:dd:ee:01"}
+        )
+
+    def test_vip_owner_is_unknown_when_mac_does_not_match(self):
+        macs = {
+            "192.0.2.14": "aa:bb:cc:dd:ee:99",
+            "192.0.2.24": "aa:bb:cc:dd:ee:01",
+            "192.0.2.34": "aa:bb:cc:dd:ee:02",
+        }
+
+        with patch.object(
+            web, "arp_mac", side_effect=lambda address: macs.get(address)
+        ):
+            result = web.vip_owner({
+                "address": "192.0.2.14",
+                "primary": "192.0.2.24",
+                "secondary": "192.0.2.34",
+            })
+
+        self.assertIsNone(result["owner"])
+        self.assertEqual(result["mac"], "aa:bb:cc:dd:ee:99")
+
+    def test_vip_owner_returns_none_when_vip_is_unreachable(self):
+        with patch.object(web, "arp_mac", return_value=None):
+            self.assertIsNone(
+                web.vip_owner({
+                    "address": "192.0.2.14",
+                    "primary": "192.0.2.24",
+                    "secondary": "192.0.2.34",
+                })
+            )
+
+    def test_vip_fact_reports_actual_owner(self):
+        self.assertEqual(
+            web.vip_fact({"owner": "primary", "mac": "aa:bb:cc:dd:ee:01"}),
+            {
+                "text": "primary (aa:bb:cc:dd:ee:01)",
+                "status": "HEALTHY",
+            },
+        )
+
+    def test_vip_fact_flags_unexpected_owner(self):
+        self.assertEqual(
+            web.vip_fact(
+                {"owner": "secondary", "mac": "aa:bb:cc:dd:ee:02"},
+                "primary",
+            ),
+            {
+                "text": "secondary (aa:bb:cc:dd:ee:02)",
+                "status": "UNHEALTHY",
+            },
+        )
+
+    def test_vip_fact_handles_unknown_owner_and_missing_result(self):
+        self.assertEqual(
+            web.vip_fact({"owner": None, "mac": "aa:bb:cc:dd:ee:99"}),
+            {
+                "text": "unknown (aa:bb:cc:dd:ee:99)",
+                "status": "UNKNOWN",
+            },
+        )
+        self.assertEqual(
+            web.vip_fact(None),
+            {"text": "unreachable", "status": "UNKNOWN"},
+        )
+
+    def write_radio_status(self, payload):
+        path = self.directory / "radio-status.json"
+        path.write_text(json.dumps(payload))
+        patcher = patch.object(web, "RADIO_STATUS", path)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_radio_fact_reports_consistent_owner(self):
+        self.write_radio_status({
+            "recorded_owner": "primary",
+            "firewall_owner_ips": ["192.0.2.24"],
+            "owner_consistent": True,
+            "errors": [],
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+        self.assertEqual(
+            web.radio_fact(),
+            {
+                "text": "primary (192.0.2.24)",
+                "status": "HEALTHY",
+            },
+        )
+
+    def test_radio_fact_flags_inconsistent_owner(self):
+        self.write_radio_status({
+            "recorded_owner": "primary",
+            "firewall_owner_ips": ["192.0.2.34"],
+            "owner_consistent": False,
+            "errors": [],
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+        self.assertEqual(
+            web.radio_fact(),
+            {
+                "text": "primary (192.0.2.34) (mismatch)",
+                "status": "UNHEALTHY",
+            },
+        )
+
+    def test_radio_fact_is_unknown_when_stale_or_missing(self):
+        self.write_radio_status({
+            "recorded_owner": "primary",
+            "firewall_owner_ips": [],
+            "owner_consistent": True,
+            "errors": [],
+            "checked_at": "2020-01-01T00:00:00+00:00",
+        })
+
+        self.assertEqual(
+            web.radio_fact(),
+            {"text": "stale", "status": "UNKNOWN"},
+        )
+
+        patcher = patch.object(
+            web, "RADIO_STATUS", self.directory / "missing.json"
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.assertEqual(
+            web.radio_fact(),
+            {"text": "not available", "status": "UNKNOWN"},
+        )
+
+    def test_radio_fact_reports_collector_error(self):
+        self.write_radio_status({
+            "error": "radio-ownerctl failed",
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+        self.assertEqual(
+            web.radio_fact(),
+            {"text": "error", "status": "UNKNOWN"},
+        )
+
+    def test_radio_status_collector_files_exist(self):
+        root = MODULE.parents[2]
+        self.assertTrue(
+            (root / "scripts/radio-server/radio-status").is_file()
+        )
+        self.assertTrue(
+            (
+                root
+                / "systemd/radio-server/ha-radio-status.service"
+            ).is_file()
+        )
+        self.assertTrue(
+            (
+                root
+                / "systemd/radio-server/ha-radio-status.timer"
+            ).is_file()
+        )
 
     def test_post_is_explicitly_rejected(self):
         source = MODULE.read_text()

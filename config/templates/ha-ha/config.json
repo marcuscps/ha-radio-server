@@ -11,10 +11,47 @@
     "nas": "{{addresses.nas}}",
     "standby_ha": "{{addresses.standby_ha}}"
   },
+  "vips": {
+    "ha": {
+      "label": "HA VIP",
+      "address": "{{addresses.ha_vip}}",
+      "primary": "{{addresses.primary_ha}}",
+      "secondary": "{{addresses.standby_ha}}"
+    },
+    "npm": {
+      "label": "NPM VIP",
+      "address": "{{endpoints.npm_vip}}",
+      "primary": "{{endpoints.primary_npm}}",
+      "secondary": "{{endpoints.secondary_npm}}"
+    }
+  },
   "expected_stopped_hosts": ["standby_ha"],
   "ha_http_port": {{ports.ha_http}},
   "probe_timeout_seconds": 3,
   "services": [
+    {
+      "id": "inadyn",
+      "label": "Inadyn",
+      "primary": {
+        "label": "Proxmox LXC",
+        "probe": {
+          "type": "agent",
+          "address": "{{addresses.proxmox}}",
+          "port": 8099,
+          "target": "inadyn-primary"
+        }
+      },
+      "secondary": {
+        "label": "NAS Docker",
+        "expected_state": "stopped",
+        "probe": {
+          "type": "agent",
+          "address": "{{addresses.nas}}",
+          "port": 8099,
+          "target": "inadyn-secondary"
+        }
+      }
+    },
     {
       "id": "nginx_proxy_manager",
       "label": "NginX Proxy Manager",
@@ -60,31 +97,9 @@
       }
     },
     {
-      "id": "inadyn",
-      "label": "Inadyn",
-      "primary": {
-        "label": "Proxmox LXC",
-        "probe": {
-          "type": "agent",
-          "address": "{{addresses.proxmox}}",
-          "port": 8099,
-          "target": "inadyn-primary"
-        }
-      },
-      "secondary": {
-        "label": "NAS Docker",
-        "expected_state": "stopped",
-        "probe": {
-          "type": "agent",
-          "address": "{{addresses.nas}}",
-          "port": 8099,
-          "target": "inadyn-secondary"
-        }
-      }
-    },
-    {
       "id": "inadyn_ddns",
       "label": "Inadyn DDNS record",
+      "separator": true,
       "primary": {
         "label": "Shared record",
         "probe": {

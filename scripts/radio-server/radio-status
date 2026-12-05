@@ -1,0 +1,77 @@
+#!/usr/bin/python3
+"""Write read-only radio ownership status for the dashboard."""
+
+import json
+import os
+import subprocess
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+OUTPUT = Path("/var/lib/ha-resilience/radio-status.json")
+OWNERCTL = "/usr/local/sbin/radio-ownerctl"
+TIMEOUT = 10
+
+
+def write(payload):
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(
+        prefix=".radio-status-", dir=OUTPUT.parent
+    )
+    try:
+        with os.fdopen(fd, "w") as output:
+            json.dump(payload, output, sort_keys=True)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, OUTPUT)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def main():
+    checked_at = datetime.now(timezone.utc).isoformat()
+
+    try:
+        result = subprocess.run(
+            [OWNERCTL, "status", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        write({"error": str(exc), "checked_at": checked_at})
+        return 1
+
+    if result.returncode != 0:
+        write({
+            "error": result.stderr.strip() or "radio-ownerctl failed",
+            "checked_at": checked_at,
+        })
+        return 1
+
+    try:
+        payload = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        write({
+            "error": "invalid radio-ownerctl JSON: " + str(exc),
+            "checked_at": checked_at,
+        })
+        return 1
+
+    if not isinstance(payload, dict):
+        write({
+            "error": "radio-ownerctl JSON is not an object",
+            "checked_at": checked_at,
+        })
+        return 1
+
+    payload["checked_at"] = checked_at
+    write(payload)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

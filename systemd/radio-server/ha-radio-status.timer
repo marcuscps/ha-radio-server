@@ -1,0 +1,11 @@
+[Unit]
+Description=Collect Radio Ownership Status Periodically
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=10s
+AccuracySec=1s
+Unit=ha-radio-status.service
+
+[Install]
+WantedBy=timers.target

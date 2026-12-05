@@ -162,6 +162,23 @@ class DefinitionsTests(unittest.TestCase):
         self.assertIn("192.0.2.0/24", nft)
         self.assertNotIn("192.0.2.21", nft)
 
+    def test_npm_vip_is_optional(self):
+        definitions = self.valid_definitions()
+        del definitions["endpoints"]["npm_vip"]
+        generate.validate(definitions)
+        values = generate.values_for(definitions)
+
+        self.assertEqual(values["endpoints.npm_vip"], "")
+
+        template = (
+            generate.ROOT / "config/templates/ha-ha/config.json"
+        ).read_text()
+        rendered = json.loads(
+            generate.render(template, values, "config.json")
+        )
+
+        self.assertEqual(rendered["vips"]["npm"]["address"], "")
+
     def test_monitor_template_renders_generic_services(self):
         definitions = self.valid_definitions()
         values = generate.values_for(definitions)
@@ -176,9 +193,9 @@ class DefinitionsTests(unittest.TestCase):
         self.assertEqual(
             [service["id"] for service in rendered["services"]],
             [
+                "inadyn",
                 "nginx_proxy_manager",
                 "home_assistant",
-                "inadyn",
                 "inadyn_ddns",
             ],
         )
@@ -191,26 +208,25 @@ class DefinitionsTests(unittest.TestCase):
             rendered["expected_stopped_hosts"], ["standby_ha"]
         )
         self.assertEqual(
-            rendered["services"][0]["secondary"]["expected_state"],
-            "stopped",
-        )
-        self.assertEqual(
-            rendered["services"][1]["secondary"]["expected_state"],
-            "stopped",
-        )
-        self.assertNotIn(
-            "expected_state", rendered["services"][0]["primary"]
-        )
-        self.assertEqual(
-            rendered["services"][0]["primary"]["probe"],
+            rendered["vips"]["ha"],
             {
-                "type": "http",
-                "address": "192.0.2.21",
-                "port": 81,
+                "label": "HA VIP",
+                "address": "192.0.2.14",
+                "primary": "192.0.2.24",
+                "secondary": "192.0.2.34",
             },
         )
         self.assertEqual(
-            rendered["services"][2]["primary"]["probe"],
+            rendered["vips"]["npm"],
+            {
+                "label": "NPM VIP",
+                "address": "192.0.2.11",
+                "primary": "192.0.2.21",
+                "secondary": "192.0.2.31",
+            },
+        )
+        self.assertEqual(
+            rendered["services"][0]["primary"]["probe"],
             {
                 "type": "agent",
                 "address": "192.0.2.20",
@@ -219,11 +235,11 @@ class DefinitionsTests(unittest.TestCase):
             },
         )
         self.assertEqual(
-            rendered["services"][2]["secondary"]["expected_state"],
+            rendered["services"][0]["secondary"]["expected_state"],
             "stopped",
         )
         self.assertEqual(
-            rendered["services"][2]["secondary"]["probe"],
+            rendered["services"][0]["secondary"]["probe"],
             {
                 "type": "agent",
                 "address": "192.0.2.30",
@@ -232,10 +248,30 @@ class DefinitionsTests(unittest.TestCase):
             },
         )
         self.assertEqual(
+            rendered["services"][1]["secondary"]["expected_state"],
+            "stopped",
+        )
+        self.assertNotIn(
+            "expected_state", rendered["services"][1]["primary"]
+        )
+        self.assertEqual(
+            rendered["services"][1]["primary"]["probe"],
+            {
+                "type": "http",
+                "address": "192.0.2.21",
+                "port": 81,
+            },
+        )
+        self.assertEqual(
+            rendered["services"][2]["secondary"]["expected_state"],
+            "stopped",
+        )
+        self.assertEqual(
             rendered["services"][3]["primary"]["probe"],
             {"type": "dns", "name": "ha.example.net"},
         )
         self.assertNotIn("secondary", rendered["services"][3])
+        self.assertTrue(rendered["services"][3]["separator"])
 
 
 if __name__ == "__main__":

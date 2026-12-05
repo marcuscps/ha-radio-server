@@ -88,6 +88,9 @@ if ! getent passwd ha-monitor >/dev/null 2>&1; then
         --no-create-home --shell /usr/sbin/nologin ha-monitor
 fi
 
+echo "==> Ensuring the resilience state directory exists"
+install -d -o ha-monitor -g ha-monitor -m 0755 /var/lib/ha-resilience
+
 echo "==> Installing HA dashboard and monitor"
 install -d -m 0755 /opt/ha-ha /opt/ha-ha/dashboard
 install -m 0755 \
@@ -109,6 +112,7 @@ install -m 0755 \
     "$ROOT/scripts/radio-server/radio-owner-standby" \
     "$ROOT/scripts/radio-server/radio-guard-init" \
     "$ROOT/scripts/radio-server/radio-guard-recover" \
+    "$ROOT/scripts/radio-server/radio-status" \
     /usr/local/sbin/
 
 echo "==> Installing ser2net and radio-guard configuration"
@@ -126,8 +130,11 @@ install -m 0644 \
     /etc/systemd/system/
 install -m 0644 "$OUT/etc/systemd/system/ha-ha-web.service" \
     /etc/systemd/system/ha-ha-web.service
-install -m 0644 "$ROOT/systemd/radio-server/radio-guard.service" \
-    /etc/systemd/system/radio-guard.service
+install -m 0644 \
+    "$ROOT/systemd/radio-server/radio-guard.service" \
+    "$ROOT/systemd/radio-server/ha-radio-status.service" \
+    "$ROOT/systemd/radio-server/ha-radio-status.timer" \
+    /etc/systemd/system/
 install -d -m 0755 /etc/systemd/system/ser2net.service.d
 install -m 0644 \
     "$ROOT/systemd/radio-server/ser2net.service.d/radio-guard.conf" \
@@ -141,6 +148,12 @@ systemctl restart ha-dashboard-firewall.service
 systemctl restart ha-ha-monitor.service
 systemctl restart ha-ha-web.service
 
+echo "==> Starting read-only radio status collector"
+systemctl enable --now ha-radio-status.timer
+if ! systemctl start ha-radio-status.service; then
+    echo "WARNING: radio status collector did not run; the dashboard will show UNKNOWN" >&2
+fi
+
 cat <<'EOF'
 
 Installed.
@@ -149,6 +162,10 @@ HA services restarted:
   ha-dashboard-firewall.service
   ha-ha-monitor.service
   ha-ha-web.service
+
+Read-only radio status collector enabled:
+  ha-radio-status.timer
+  ha-radio-status.service (runs radio-ownerctl status --json)
 
 Radio-side files were installed but NOT activated:
   /etc/ser2net.yaml

@@ -20,6 +20,7 @@ from pathlib import Path
 CONFIG = Path("/opt/ha-ha/config.json")
 STATE_FILE = Path("/var/lib/ha-resilience/state.json")
 JOURNAL = Path("/var/lib/ha-resilience/journal.jsonl")
+RADIO_STATUS = Path("/var/lib/ha-resilience/radio-status.json")
 DASHBOARD_DIR = Path(os.environ.get(
     "HA_DASHBOARD_DIR",
     str(Path(__file__).resolve().parent / "dashboard"),
@@ -80,6 +81,130 @@ def ping(address):
         return result.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return None
+
+
+def read_neighbor(address):
+    ip = shutil.which("ip")
+    if ip:
+        try:
+            result = subprocess.run(
+                [ip, "neigh", "show", address],
+                capture_output=True, text=True, timeout=2,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+
+        fields = result.stdout.split()
+        if "lladdr" in fields:
+            index = fields.index("lladdr")
+            if index + 1 < len(fields):
+                mac = fields[index + 1].lower()
+                if mac != "00:00:00:00:00:00":
+                    return mac
+        return None
+
+    try:
+        lines = Path("/proc/net/arp").read_text().splitlines()
+    except OSError:
+        return None
+
+    for line in lines[1:]:
+        fields = line.split()
+        if len(fields) >= 4 and fields[0] == address:
+            mac = fields[3].lower()
+            if mac != "00:00:00:00:00:00":
+                return mac
+    return None
+
+
+def arp_mac(address):
+    # Ping first so the kernel revalidates a stale neighbour entry. The MAC is
+    # still learned from the ARP exchange even if ICMP is filtered.
+    ping(address)
+    return read_neighbor(address)
+
+
+def vip_owner(spec):
+    address = spec.get("address")
+    if not isinstance(address, str) or not address:
+        return None
+
+    vip_mac = arp_mac(address)
+    if not vip_mac:
+        return None
+
+    matches = {}
+    for side in ("primary", "secondary"):
+        candidate = spec.get(side)
+        if isinstance(candidate, str) and candidate:
+            mac = arp_mac(candidate)
+            if mac:
+                matches[mac] = side
+
+    return {"owner": matches.get(vip_mac), "mac": vip_mac}
+
+
+def vip_fact(result, expected_owner=None):
+    if not isinstance(result, dict):
+        return {"text": "unreachable", "status": "UNKNOWN"}
+
+    owner = result.get("owner")
+    mac = result.get("mac")
+    if owner:
+        status = "HEALTHY"
+        if (
+            expected_owner in {"primary", "secondary"}
+            and owner != expected_owner
+        ):
+            status = "UNHEALTHY"
+        return {"text": f"{owner} ({mac})", "status": status}
+
+    return {"text": f"unknown ({mac})", "status": "UNKNOWN"}
+
+
+def radio_fact():
+    try:
+        data = json.loads(RADIO_STATUS.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {"text": "not available", "status": "UNKNOWN"}
+
+    if not isinstance(data, dict):
+        return {"text": "invalid status", "status": "UNKNOWN"}
+
+    if data.get("error"):
+        return {"text": "error", "status": "UNKNOWN"}
+
+    checked = data.get("checked_at")
+    if not isinstance(checked, str):
+        return {"text": "stale", "status": "UNKNOWN"}
+    try:
+        parsed = datetime.fromisoformat(checked)
+    except ValueError:
+        return {"text": "stale", "status": "UNKNOWN"}
+    if parsed.tzinfo is None:
+        return {"text": "stale", "status": "UNKNOWN"}
+    if (
+        datetime.now(timezone.utc) - parsed
+    ).total_seconds() > 60:
+        return {"text": "stale", "status": "UNKNOWN"}
+
+    owner = data.get("recorded_owner")
+    firewall = data.get("firewall_owner_ips")
+    if not isinstance(firewall, list):
+        firewall = []
+
+    if owner in {"primary", "secondary"}:
+        text = owner
+        if firewall:
+            text += f" ({', '.join(str(ip) for ip in firewall)})"
+    else:
+        text = "none"
+
+    if data.get("errors"):
+        return {"text": text, "status": "UNKNOWN"}
+    if data.get("owner_consistent") is False:
+        return {"text": text + " (mismatch)", "status": "UNHEALTHY"}
+    return {"text": text, "status": "HEALTHY"}
 
 
 def http_probe(address, port, timeout, path="/"):
@@ -299,6 +424,8 @@ def build_service_rows(services, results, components):
             "id": service_id,
             "label": service.get("label") or service_id,
         }
+        if service.get("separator") is True:
+            row["separator"] = True
 
         for side in ("primary", "secondary"):
             side_spec = service.get(side)
@@ -591,6 +718,16 @@ def collect_status():
                 lambda spec=probe: probe_value(spec, timeout)
             )
 
+    vips = config.get("vips")
+    if isinstance(vips, dict):
+        for name, spec in vips.items():
+            if (
+                isinstance(spec, dict)
+                and isinstance(spec.get("address"), str)
+                and spec["address"]
+            ):
+                jobs[f"vip:{name}"] = lambda spec=spec: vip_owner(spec)
+
     if gateway is True:
         with concurrent.futures.ThreadPoolExecutor(
             max_workers=len(jobs)
@@ -610,6 +747,36 @@ def collect_status():
     controller_data, events = controller_snapshot()
     components = controller_data.get("components", {})
 
+    infrastructure = {
+        f"Pi interface ({interface})": interface_status,
+        f"Gateway ({config['gateway']})": health(gateway),
+    }
+
+    if isinstance(vips, dict):
+        for name, spec in vips.items():
+            if not isinstance(spec, dict):
+                continue
+            address = spec.get("address")
+            if not isinstance(address, str) or not address:
+                continue
+            label = spec.get("label") or f"{name.upper()} VIP"
+            expected = None
+            if name == "ha":
+                owner = controller_data.get("owner")
+                if isinstance(owner, str):
+                    expected = owner.lower()
+            elif name == "npm":
+                owner = components.get("nginx_proxy_manager", {}).get(
+                    "active_owner"
+                )
+                if isinstance(owner, str):
+                    expected = owner.lower()
+            infrastructure[f"{label} ownership ({address})"] = vip_fact(
+                results.get(f"vip:{name}"), expected
+            )
+
+    infrastructure["Radio ownership"] = radio_fact()
+
     return {
         "services": [
             build_host_row(
@@ -620,12 +787,7 @@ def collect_status():
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "controller": controller_data,
         "monitor": monitor_status(),
-        "infrastructure": {
-            f"Pi interface ({interface})": interface_status,
-            f"Gateway ({config['gateway']})": health(gateway),
-            "HA VIP ownership": "NOT VERIFIED",
-            "Radio ownership": "NOT VERIFIED",
-        },
+        "infrastructure": infrastructure,
         "events": events,
         "mode": "READ_ONLY",
     }

@@ -19,11 +19,14 @@ LAN: `192.0.2.0/24`
 | Component | Address |
 |---|---|
 | Router / gateway | `192.0.2.1` |
+| NPM virtual IP | `192.0.2.11` |
 | Radio server (Raspberry Pi) | `192.0.2.12` |
-| HA virtual IP (planned) | `192.0.2.14` |
+| HA virtual IP | `192.0.2.14` |
 | Proxmox / Beelink | `192.0.2.20` |
+| Primary NPM | `192.0.2.21` |
 | Primary HAOS | `192.0.2.24` |
 | NAS / OMV | `192.0.2.30` |
+| Secondary NPM | `192.0.2.31` |
 | Standby HAOS | `192.0.2.34` |
 
 The HA virtual IP is intended to exist inside the active HAOS guest, not on either hypervisor.
@@ -237,6 +240,39 @@ Current configuration includes:
 - 300 seconds of primary stability before the failback stability threshold is considered reached.
 
 The monitor does not perform failover, fencing, radio ownership changes or VM control.
+
+### Infrastructure verification
+
+The dashboard reports two ownership facts that are observed independently of the controller's recorded state. Both are read-only.
+
+**VIP ownership.** The rendered configuration contains a `vips` block:
+
+```json
+"vips": {
+  "ha":  {"address": "...", "primary": "...", "secondary": "..."},
+  "npm": {"address": "...", "primary": "...", "secondary": "..."}
+}
+```
+
+The dashboard resolves the VIP's MAC address and each side's MAC address, then reports which side shares the VIP's MAC. The lookup uses `ip neigh show` when available and falls back to `/proc/net/arp`. If the address is not yet in the neighbour cache, it is pinged once and resolved again.
+
+- HA VIP comes from `addresses.ha_vip`; its sides are `addresses.primary_ha` and `addresses.standby_ha`.
+- NPM VIP comes from `endpoints.npm_vip`; its sides are `endpoints.primary_npm` and `endpoints.secondary_npm`.
+- The result shows the detected owner and MAC. An owner that disagrees with the controller's recorded owner for HA, or the component's recorded owner for NPM, is `UNHEALTHY`. An unmatched or unreachable MAC is `UNKNOWN`.
+
+This is an inference, not proof of exclusivity. It assumes the VIP uses the owning host's normal interface MAC, which is true for a VIP assigned inside a guest or host. Proxy ARP, a shared virtual MAC, or an intermediate router that answers ARP would make the result ambiguous; the dashboard reports the observed MAC so that case is visible.
+
+**Radio ownership.** The unprivileged dashboard cannot read `/opt/radio-ownership` or query nftables, so a root collector publishes the controller's own status:
+
+- Script: `scripts/radio-server/radio-status`, installed as `/usr/local/sbin/radio-status`.
+- Units: `systemd/radio-server/ha-radio-status.service` and `.timer`, enabled by `install.sh`.
+- The timer runs every 10 seconds and invokes `radio-ownerctl status --json`.
+- Output: `/var/lib/ha-resilience/radio-status.json`, mode `0644`, owned by root.
+- The payload includes the recorded owner, ser2net states, firewall owner IPs, expected owner IP, consistency result, sessions and any errors.
+
+The dashboard reports the recorded owner and firewall owner IPs. A recorded owner that disagrees with the firewall is `UNHEALTHY`; collector errors or a status file older than 60 seconds are `UNKNOWN`. The collector only calls the existing read-only `status` command; it never acquires, releases or takes over ownership.
+
+`install.sh` creates `/var/lib/ha-resilience` owned by `ha-monitor` so the monitor can keep writing controller state, while the root collector writes the status file alongside it.
 
 ### Deployment
 
