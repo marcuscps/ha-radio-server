@@ -526,7 +526,7 @@ def build_host_row(services, results, controller_data, stopped_hosts=()):
 
     return {
         "id": "host",
-        "label": "Host switch",
+        "label": "Host",
         "primary": {
             "label": "Primary",
             "health": primary,
