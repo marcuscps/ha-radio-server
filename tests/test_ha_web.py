@@ -166,6 +166,15 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             web.aggregate_health("STANDBY", "UNKNOWN"), "UNKNOWN"
         )
+        self.assertEqual(
+            web.aggregate_health("HEALTHY", "DEGRADED"), "DEGRADED"
+        )
+        self.assertEqual(
+            web.aggregate_health("DEGRADED", "UNKNOWN"), "DEGRADED"
+        )
+        self.assertEqual(
+            web.aggregate_health("DEGRADED", "UNHEALTHY"), "UNHEALTHY"
+        )
 
     def test_dashboard_assets_exist(self):
         for name in (
@@ -601,6 +610,224 @@ class DashboardTests(unittest.TestCase):
             ),
             "Agent 192.0.2.20:8099 inadyn-primary",
         )
+
+    def ha_entity_spec(self):
+        return {
+            "type": "ha_entity",
+            "address": "192.0.2.24",
+            "port": 8123,
+            "entity": "binary_sensor.zigbee2mqtt_running",
+            "token_file": "/etc/ha-ha/ha_token",
+        }
+
+    def test_ha_entity_probe_reports_on(self):
+        with patch.object(
+            web, "read_token", return_value="secret"
+        ), patch.object(
+            web.urllib.request,
+            "urlopen",
+            return_value=FakeResponse({"state": "on"}),
+        ) as urlopen:
+            self.assertTrue(
+                web.probe_value(self.ha_entity_spec(), 3)
+            )
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(
+            request.full_url,
+            "http://192.0.2.24:8123/api/states/"
+            "binary_sensor.zigbee2mqtt_running",
+        )
+        self.assertEqual(
+            request.get_header("Authorization"), "Bearer secret"
+        )
+
+    def test_ha_entity_probe_reports_off_and_unavailable(self):
+        for state in ("off", "unavailable"):
+            with patch.object(
+                web, "read_token", return_value="secret"
+            ), patch.object(
+                web.urllib.request,
+                "urlopen",
+                return_value=FakeResponse({"state": state}),
+            ):
+                self.assertFalse(
+                    web.probe_value(self.ha_entity_spec(), 3)
+                )
+
+    def test_ha_entity_probe_is_unknown_without_a_token(self):
+        with patch.object(web, "read_token", return_value=None):
+            self.assertIsNone(
+                web.probe_value(self.ha_entity_spec(), 3)
+            )
+
+    def test_ha_entity_probe_treats_unknown_state_as_indeterminate(self):
+        with patch.object(
+            web, "read_token", return_value="secret"
+        ), patch.object(
+            web.urllib.request,
+            "urlopen",
+            return_value=FakeResponse({"state": "unknown"}),
+        ):
+            self.assertIsNone(
+                web.probe_value(self.ha_entity_spec(), 3)
+            )
+
+    def test_ha_entity_probe_is_unknown_on_auth_failure(self):
+        error = web.urllib.error.HTTPError(
+            "http://192.0.2.24:8123", 401, "Unauthorized", {}, None
+        )
+        with patch.object(
+            web, "read_token", return_value="secret"
+        ), patch.object(
+            web.urllib.request, "urlopen", side_effect=error
+        ):
+            self.assertIsNone(
+                web.probe_value(self.ha_entity_spec(), 3)
+            )
+
+    def test_ha_entity_probe_treats_missing_entity_as_stopped(self):
+        error = web.urllib.error.HTTPError(
+            "http://192.0.2.24:8123", 404, "Not Found", {}, None
+        )
+        with patch.object(
+            web, "read_token", return_value="secret"
+        ), patch.object(
+            web.urllib.request, "urlopen", side_effect=error
+        ):
+            self.assertFalse(
+                web.probe_value(self.ha_entity_spec(), 3)
+            )
+
+    def test_ha_entity_probe_treats_transport_error_as_stopped(self):
+        with patch.object(
+            web, "read_token", return_value="secret"
+        ), patch.object(
+            web.urllib.request,
+            "urlopen",
+            side_effect=OSError("unreachable"),
+        ):
+            self.assertFalse(
+                web.probe_value(self.ha_entity_spec(), 3)
+            )
+
+    def test_ha_entity_probe_description(self):
+        self.assertEqual(
+            web.describe_probe(self.ha_entity_spec()),
+            "HA entity binary_sensor.zigbee2mqtt_running "
+            "via 192.0.2.24:8123",
+        )
+
+    def ha_service_with_checks(self):
+        def check(check_id, label):
+            probe = {
+                "type": "ha_entity",
+                "address": "192.0.2.24",
+                "port": 8123,
+                "entity": f"binary_sensor.{check_id}",
+                "token_file": "/etc/ha-ha/ha_token",
+            }
+            return {
+                "id": check_id,
+                "label": label,
+                "primary": {"probe": dict(probe)},
+                "secondary": {
+                    "probe": dict(
+                        probe, address="192.0.2.34"
+                    )
+                },
+            }
+
+        return {
+            "id": "home_assistant",
+            "label": "Home Assistant",
+            "component": "home_assistant",
+            "primary": {
+                "label": "Primary",
+                "probe": {
+                    "type": "http",
+                    "address": "192.0.2.24",
+                    "port": 8123,
+                },
+            },
+            "secondary": {
+                "label": "Secondary",
+                "expected_state": "stopped",
+                "probe": {
+                    "type": "http",
+                    "address": "192.0.2.34",
+                    "port": 8123,
+                },
+            },
+            "checks": [
+                check("zigbee2mqtt", "Z2M"),
+                check("otbr", "OTBR"),
+            ],
+        }
+
+    def test_service_row_degrades_when_an_ha_check_fails(self):
+        services = [self.ha_service_with_checks()]
+        results = {
+            "service:home_assistant:primary": True,
+            "service:home_assistant:secondary": False,
+            "check:home_assistant:primary:zigbee2mqtt": True,
+            "check:home_assistant:primary:otbr": False,
+            "check:home_assistant:secondary:zigbee2mqtt": False,
+            "check:home_assistant:secondary:otbr": False,
+        }
+
+        row = web.build_service_rows(services, results, {})[0]
+
+        self.assertEqual(row["primary"]["health"], "DEGRADED")
+        self.assertEqual(
+            [check["health"] for check in row["primary"]["checks"]],
+            ["HEALTHY", "UNHEALTHY"],
+        )
+        self.assertEqual(row["secondary"]["health"], "STANDBY")
+        self.assertEqual(
+            [check["health"] for check in row["secondary"]["checks"]],
+            ["STANDBY", "STANDBY"],
+        )
+        self.assertIn("HA core=HEALTHY", row["primary"]["detail"])
+        self.assertIn("OTBR=UNHEALTHY", row["primary"]["detail"])
+
+    def test_service_row_is_unknown_when_an_ha_check_is_indeterminate(self):
+        services = [self.ha_service_with_checks()]
+        results = {
+            "service:home_assistant:primary": True,
+            "check:home_assistant:primary:zigbee2mqtt": True,
+            "check:home_assistant:primary:otbr": None,
+        }
+
+        row = web.build_service_rows(services, results, {})[0]
+
+        self.assertEqual(row["primary"]["health"], "UNKNOWN")
+
+    def test_host_row_degrades_when_an_ha_check_fails(self):
+        services = [self.ha_service_with_checks()]
+        results = {
+            "host:proxmox": True,
+            "host:primary_ha": True,
+            "host:nas": True,
+            "host:standby_ha": False,
+            "service:home_assistant:primary": True,
+            "service:home_assistant:secondary": False,
+            "check:home_assistant:primary:zigbee2mqtt": True,
+            "check:home_assistant:primary:otbr": False,
+            "check:home_assistant:secondary:zigbee2mqtt": False,
+            "check:home_assistant:secondary:otbr": False,
+        }
+
+        row = web.build_host_row(
+            services,
+            results,
+            {"owner": "PRIMARY"},
+            {"standby_ha"},
+        )
+
+        self.assertEqual(row["primary"]["health"], "DEGRADED")
+        self.assertEqual(row["secondary"]["health"], "HEALTHY")
+        self.assertIn("Home Assistant=DEGRADED", row["primary"]["detail"])
 
     def test_dns_probe_reports_resolution(self):
         with patch.object(

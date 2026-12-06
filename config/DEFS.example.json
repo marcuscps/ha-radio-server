@@ -29,5 +29,10 @@
   },
   "names": {
     "inadyn": "REPLACE_WITH_INADYN_DDNS_NAME"
+  },
+  "ha": {
+    "token_file": "/etc/ha-ha/ha_token",
+    "zigbee2mqtt_entity": "binary_sensor.zigbee2mqtt_running",
+    "otbr_entity": "binary_sensor.openthread_border_router_running"
   }
 }

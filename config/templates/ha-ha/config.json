@@ -28,6 +28,9 @@
   "expected_stopped_hosts": ["standby_ha"],
   "ha_http_port": {{ports.ha_http}},
   "probe_timeout_seconds": 3,
+  "ha": {
+    "token_file": "{{ha.token_file}}"
+  },
   "services": [
     {
       "id": "inadyn",
@@ -94,7 +97,53 @@
           "address": "{{addresses.standby_ha}}",
           "port": {{ports.ha_http}}
         }
-      }
+      },
+      "checks": [
+        {
+          "id": "zigbee2mqtt",
+          "label": "Z2M",
+          "primary": {
+            "probe": {
+              "type": "ha_entity",
+              "address": "{{addresses.primary_ha}}",
+              "port": {{ports.ha_http}},
+              "entity": "{{ha.zigbee2mqtt_entity}}",
+              "token_file": "{{ha.token_file}}"
+            }
+          },
+          "secondary": {
+            "probe": {
+              "type": "ha_entity",
+              "address": "{{addresses.standby_ha}}",
+              "port": {{ports.ha_http}},
+              "entity": "{{ha.zigbee2mqtt_entity}}",
+              "token_file": "{{ha.token_file}}"
+            }
+          }
+        },
+        {
+          "id": "otbr",
+          "label": "OTBR",
+          "primary": {
+            "probe": {
+              "type": "ha_entity",
+              "address": "{{addresses.primary_ha}}",
+              "port": {{ports.ha_http}},
+              "entity": "{{ha.otbr_entity}}",
+              "token_file": "{{ha.token_file}}"
+            }
+          },
+          "secondary": {
+            "probe": {
+              "type": "ha_entity",
+              "address": "{{addresses.standby_ha}}",
+              "port": {{ports.ha_http}},
+              "entity": "{{ha.otbr_entity}}",
+              "token_file": "{{ha.token_file}}"
+            }
+          }
+        }
+      ]
     },
     {
       "id": "nextcloud",

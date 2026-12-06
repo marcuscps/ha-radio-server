@@ -236,11 +236,60 @@ def dns_healthy(spec):
     return True
 
 
+def ha_entity_healthy(spec):
+    token_file = spec.get("token_file")
+    entity = spec.get("entity")
+    if (
+        not isinstance(token_file, str)
+        or not token_file
+        or not isinstance(entity, str)
+        or not entity
+    ):
+        return None
+
+    try:
+        token = Path(token_file).read_text().strip()
+    except (OSError, UnicodeError):
+        return None
+    if not token:
+        return None
+
+    url = (
+        f"http://{spec['address']}:{spec['port']}/api/states/"
+        f"{urllib.parse.quote(entity, safe='')}"
+    )
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "ha-ha-observer/1.0",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            payload = json.load(response)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return False
+        return None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
+
+    state = payload.get("state") if isinstance(payload, dict) else None
+    if state == "on":
+        return True
+    if state in {"off", "unavailable"}:
+        return False
+    return None
+
+
 PROBES = {
     "http": http_healthy,
     "tcp": tcp_healthy,
     "agent": agent_healthy,
     "dns": dns_healthy,
+    "ha_entity": ha_entity_healthy,
 }
 
 
@@ -277,6 +326,28 @@ trackers = {
 }
 
 ha_service_id = None
+ha_service = None
+
+
+def service_checks(service):
+    checks = service.get("checks")
+    if not isinstance(checks, list):
+        return []
+    return [
+        check for check in checks
+        if isinstance(check, dict)
+        and isinstance(check.get("id"), str)
+        and check["id"]
+    ]
+
+
+def check_side_probe(check, side):
+    side_spec = check.get(side)
+    if not isinstance(side_spec, dict):
+        return None
+    probe = side_spec.get("probe")
+    return probe if isinstance(probe, dict) else None
+
 
 for service in SERVICES:
     if not isinstance(service, dict):
@@ -288,6 +359,7 @@ for service in SERVICES:
 
     if service.get("component") == "home_assistant":
         ha_service_id = service_id
+        ha_service = service
 
     label = service.get("label") or service_id
     for side in ("primary", "secondary"):
@@ -301,6 +373,25 @@ for service in SERVICES:
             f"{label} ({side_spec.get('label') or side.title()})",
             expected_stopped(side_spec),
         )
+
+    for check in service_checks(service):
+        check_label = check.get("label") or check["id"]
+        for side in ("primary", "secondary"):
+            if check_side_probe(check, side) is None:
+                continue
+            parent_side = service.get(side)
+            stopped = (
+                expected_stopped(parent_side)
+                if isinstance(parent_side, dict)
+                else False
+            )
+            trackers[f"check:{service_id}:{side}:{check['id']}"] = (
+                HealthTracker(
+                    f"{label} {check_label} "
+                    f"({side.title()})",
+                    stopped,
+                )
+            )
 
 logging.info("Observation-only HA monitor starting")
 logging.info("Monitoring interval: %ss", INTERVAL)
@@ -366,6 +457,15 @@ while True:
                     continue
                 jobs[f"service:{service_id}:{side}"] = (run_probe, probe)
 
+            for check in service_checks(service):
+                for side in ("primary", "secondary"):
+                    probe = check_side_probe(check, side)
+                    if probe is None:
+                        continue
+                    jobs[
+                        f"check:{service_id}:{side}:{check['id']}"
+                    ] = (run_probe, probe)
+
         with concurrent.futures.ThreadPoolExecutor(
             max_workers=len(jobs)
         ) as pool:
@@ -389,6 +489,13 @@ while True:
             ha_key = f"service:{ha_service_id}:primary"
             if ha_key in results:
                 primary_checks.append(ha_key)
+            if ha_service is not None:
+                for check in service_checks(ha_service):
+                    if check_side_probe(check, "primary") is None:
+                        continue
+                    primary_checks.append(
+                        f"check:{ha_service_id}:primary:{check['id']}"
+                    )
 
         primary_healthy = all(results.get(name) for name in primary_checks)
 

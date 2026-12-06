@@ -219,6 +219,55 @@ def http_probe(address, port, timeout, path="/"):
         return False
 
 
+def read_token(path):
+    try:
+        token = Path(path).read_text().strip()
+    except (OSError, UnicodeError):
+        return None
+    return token or None
+
+
+def ha_entity_probe(address, port, entity, token_file, timeout):
+    """Return True/False/None for a Home Assistant entity state.
+
+    ``on`` is healthy, ``off`` and ``unavailable`` are not running, and an
+    unreadable token or an authorisation failure is indeterminate. A missing
+    entity is treated as not running.
+    """
+    token = read_token(token_file)
+    if token is None:
+        return None
+
+    url = (
+        f"http://{address}:{port}/api/states/"
+        f"{urllib.parse.quote(entity, safe='')}"
+    )
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "User-Agent": "ha-resilience-dashboard/1.0",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            payload = json.load(response)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return False
+        return None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
+
+    state = payload.get("state") if isinstance(payload, dict) else None
+    if state == "on":
+        return True
+    if state in {"off", "unavailable"}:
+        return False
+    return None
+
+
 EXPECTED_STATES = ("running", "stopped")
 
 
@@ -351,6 +400,25 @@ def probe_value(spec, timeout):
                 return False
             return None
 
+        if kind == "ha_entity":
+            address = spec.get("address")
+            port = spec.get("port")
+            entity = spec.get("entity")
+            token_file = spec.get("token_file")
+            if (
+                not isinstance(address, str)
+                or isinstance(port, bool)
+                or not isinstance(port, int)
+                or not isinstance(entity, str)
+                or not entity
+                or not isinstance(token_file, str)
+                or not token_file
+            ):
+                return None
+            return ha_entity_probe(
+                address, port, entity, token_file, timeout
+            )
+
         if kind == "dns":
             name = spec["name"]
             if not isinstance(name, str) or not name.strip():
@@ -406,7 +474,76 @@ def describe_probe(spec):
             f"Agent {spec.get('address')}:{spec.get('port')} "
             f"{spec.get('target')}"
         )
+    if kind == "ha_entity":
+        return (
+            f"HA entity {spec.get('entity')} via "
+            f"{spec.get('address')}:{spec.get('port')}"
+        )
     return "unsupported probe"
+
+
+def service_checks(service):
+    """Return the well-formed add-on checks declared on a service."""
+    checks = service.get("checks")
+    if not isinstance(checks, list):
+        return []
+
+    result = []
+    for check in checks:
+        if (
+            isinstance(check, dict)
+            and isinstance(check.get("id"), str)
+            and check["id"]
+        ):
+            result.append(check)
+    return result
+
+
+def check_side_probe(check, side):
+    side_spec = check.get(side)
+    if not isinstance(side_spec, dict):
+        return None
+    probe = side_spec.get("probe")
+    return probe if isinstance(probe, dict) else None
+
+
+def ha_side_health(core_value, check_values, expected_stopped=False):
+    """Aggregate HA core with its add-on checks.
+
+    A down core is UNHEALTHY. A healthy core with a failed check is DEGRADED.
+    An indeterminate core or check is UNKNOWN. On an expected-stopped side,
+    the normal stopped state remains STANDBY.
+    """
+    core = health(core_value, expected_stopped)
+    if core == "UNHEALTHY":
+        return "UNHEALTHY"
+    if core == "STANDBY":
+        return "STANDBY"
+    if core == "UNKNOWN":
+        return "UNKNOWN"
+
+    states = [health(value, expected_stopped) for value in check_values]
+    if "UNHEALTHY" in states:
+        return "DEGRADED"
+    if "UNKNOWN" in states:
+        return "UNKNOWN"
+    if "STANDBY" in states:
+        return "STANDBY" if expected_stopped else "DEGRADED"
+    return "HEALTHY"
+
+
+def service_side_health(service, service_id, side, side_spec, results):
+    stopped = expected_stopped(side_spec)
+    values = [
+        results.get(f"check:{service_id}:{side}:{check['id']}")
+        for check in service_checks(service)
+        if check_side_probe(check, side) is not None
+    ]
+    return ha_side_health(
+        results.get(f"service:{service_id}:{side}"),
+        values,
+        stopped,
+    )
 
 
 def build_service_rows(services, results, components):
@@ -439,17 +576,45 @@ def build_service_rows(services, results, components):
                 continue
 
             stopped = expected_stopped(side_spec)
-            status = health(
+            core_status = health(
                 results.get(f"service:{service_id}:{side}"), stopped
             )
-            detail = f"{describe_probe(probe)}: {status}"
+            status = service_side_health(
+                service, service_id, side, side_spec, results
+            )
+
+            checks = []
+            for check in service_checks(service):
+                if check_side_probe(check, side) is None:
+                    continue
+                checks.append({
+                    "id": check["id"],
+                    "label": check.get("label") or check["id"],
+                    "health": health(
+                        results.get(
+                            f"check:{service_id}:{side}:{check['id']}"
+                        ),
+                        stopped,
+                    ),
+                })
+
+            if checks:
+                detail = "; ".join(
+                    [f"HA core={core_status}"]
+                    + [f"{item['label']}={item['health']}" for item in checks]
+                )
+            else:
+                detail = f"{describe_probe(probe)}: {core_status}"
             if stopped:
                 detail += " (expected stopped)"
+
             row[side] = {
                 "label": side_spec.get("label") or side.title(),
                 "health": status,
                 "detail": detail,
             }
+            if checks:
+                row[side]["checks"] = checks
 
         component = service.get("component")
         if isinstance(component, str) and component:
@@ -469,19 +634,32 @@ def build_service_rows(services, results, components):
 
 def build_host_row(services, results, controller_data, stopped_hosts=()):
     primary_checks = [
-        ("Proxmox", results.get("host:proxmox"), "proxmox" in stopped_hosts),
+        (
+            "Proxmox",
+            health(
+                results.get("host:proxmox"),
+                "proxmox" in stopped_hosts,
+            ),
+        ),
         (
             "Primary HAOS",
-            results.get("host:primary_ha"),
-            "primary_ha" in stopped_hosts,
+            health(
+                results.get("host:primary_ha"),
+                "primary_ha" in stopped_hosts,
+            ),
         ),
     ]
     secondary_checks = [
-        ("NAS", results.get("host:nas"), "nas" in stopped_hosts),
+        (
+            "NAS",
+            health(results.get("host:nas"), "nas" in stopped_hosts),
+        ),
         (
             "Standby HAOS",
-            results.get("host:standby_ha"),
-            "standby_ha" in stopped_hosts,
+            health(
+                results.get("host:standby_ha"),
+                "standby_ha" in stopped_hosts,
+            ),
         ),
     ]
 
@@ -503,21 +681,21 @@ def build_host_row(services, results, controller_data, stopped_hosts=()):
             ):
                 checks.append((
                     label,
-                    results.get(f"service:{service_id}:{side}"),
-                    expected_stopped(side_spec),
+                    service_side_health(
+                        service, service_id, side, side_spec, results
+                    ),
                 ))
 
     def summarise(checks):
         return "; ".join(
-            f"{label}={health(value, stopped)}"
-            for label, value, stopped in checks
+            f"{label}={state}" for label, state in checks
         )
 
     primary = aggregate_health(
-        *(host_health(value, stopped) for _, value, stopped in primary_checks)
+        *(host_health(state) for _, state in primary_checks)
     )
     secondary = aggregate_health(
-        *(host_health(value, stopped) for _, value, stopped in secondary_checks)
+        *(host_health(state) for _, state in secondary_checks)
     )
 
     owner = str(controller_data.get("owner", "UNKNOWN")).lower()
@@ -555,16 +733,17 @@ def health(value, expected_stopped=False):
     return "UNKNOWN"
 
 
-def host_health(value, expected_stopped=False):
+def host_health(state):
     """Host summary health: an expected standby is a satisfied state."""
-    state = health(value, expected_stopped)
     return "HEALTHY" if state == "STANDBY" else state
 
 
 def aggregate_health(*values):
-    """AND health values: failure wins, then unknown, then standby."""
+    """AND health values: failure wins, then degraded, unknown, standby."""
     if any(value == "UNHEALTHY" for value in values):
         return "UNHEALTHY"
+    if any(value == "DEGRADED" for value in values):
+        return "DEGRADED"
     if any(value == "UNKNOWN" for value in values):
         return "UNKNOWN"
     if any(value == "STANDBY" for value in values):
@@ -717,6 +896,15 @@ def collect_status():
             jobs[f"service:{service_id}:{side}"] = (
                 lambda spec=probe: probe_value(spec, timeout)
             )
+
+        for check in service_checks(service):
+            for side in ("primary", "secondary"):
+                probe = check_side_probe(check, side)
+                if probe is None:
+                    continue
+                jobs[
+                    f"check:{service_id}:{side}:{check['id']}"
+                ] = lambda spec=probe: probe_value(spec, timeout)
 
     vips = config.get("vips")
     if isinstance(vips, dict):

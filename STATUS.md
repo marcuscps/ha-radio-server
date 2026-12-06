@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 4 December 2026
+Last updated: 6 December 2026
 
 This document distinguishes observed facts from planned work. It is not evidence that untested failover behaviour works.
 
@@ -40,6 +40,7 @@ Its configured checks include:
 - Gateway and local interface.
 - Proxmox host.
 - Primary HAOS host and HTTP endpoint.
+- Zigbee2MQTT and OpenThread Border Router app state on both HAOS guests, through the HA states API.
 - NAS host.
 - Standby HAOS host and HTTP endpoint.
 - Inadyn instance state on Proxmox and the NAS through the read-only probe agents.
@@ -55,6 +56,7 @@ The standby HAOS host and the NPM, Home Assistant and Inadyn secondary sides are
 
 The dashboard also reports observed infrastructure ownership:
 
+- Home Assistant shows Zigbee2MQTT and OTBR app checks as pills on the HA row. A running HA with either app stopped is `DEGRADED`, not `HEALTHY`, and the Host summary inherits that state.
 - HA and NPM VIP ownership is inferred from ARP/neighbour MAC comparison, not from a control path. It reports the detected side and MAC, and flags a side that disagrees with the recorded owner.
 - Radio ownership is published by the root `ha-radio-status.timer`, which runs `radio-ownerctl status --json` every 10 seconds and writes `/var/lib/ha-resilience/radio-status.json` for the unprivileged dashboard.
 - Neither path can acquire, release or transfer ownership.
@@ -133,6 +135,7 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [x] Manual radio recovery script.
 - [x] Observation-only HA health monitor.
 - [x] Generic HTTP, TCP and DNS service probes.
+- [x] Home Assistant Zigbee2MQTT and OTBR app checks with a `DEGRADED` health state.
 - [x] Read-only host probe agent for Proxmox and NAS container, LXC, systemd, process and ping state.
 - [x] Static dashboard assets with a read-only service health and ownership view.
 - [x] Read-only VIP ownership detection by ARP/neighbour MAC comparison.
@@ -168,6 +171,7 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [x] Deploy and verify the observation-only monitor service.
 - [x] Install the probe agent on Proxmox and the NAS, restricted to the Pi's address.
 - [ ] Deploy the updated dashboard assets, `install.sh`, VIP detection and radio status collector to the Pi.
+- [ ] Install the HA long-lived token on the Pi as `/etc/ha-ha/ha_token`, owned `root:ha-monitor`, mode `0640`.
 - [ ] Add the `frigate`, `nextcloud` and `nextcloud-mariadb` Docker targets to `/etc/ha-probe-agent/config.json` on the NAS and restart the agent.
 - [ ] Verify observed HA and NPM VIP ownership against the live network.
 - [ ] Verify the radio status collector reports the live recorded owner and firewall set.

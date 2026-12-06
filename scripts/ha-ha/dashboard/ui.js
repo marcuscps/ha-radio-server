@@ -26,14 +26,32 @@ function factList(container, entries) {
   }
 }
 
-function healthCell(label, status, tooltip) {
+function checkPills(checks) {
+  const pills = element("div", "check-pills");
+  for (const check of checks) {
+    const pill = element(
+      "span",
+      `check-pill ${statusClass(check.health)}`,
+      check.label,
+    );
+    pill.title = `${check.label}: ${check.health}`;
+    pill.setAttribute("aria-label", `${check.label}: ${check.health}`);
+    pills.append(pill);
+  }
+  return pills;
+}
+
+function healthCell(side) {
   const cell = element("div", "switch-cell");
-  cell.append(element("span", "switch-cell-label", label));
-  const line = element("div", `health-line ${statusClass(status)}`);
-  line.title = tooltip;
+  cell.append(element("span", "switch-cell-label", side.label));
+  const line = element("div", `health-line ${statusClass(side.health)}`);
+  line.title = side.detail;
   line.setAttribute("role", "img");
-  line.setAttribute("aria-label", `${label}: ${status}. ${tooltip}`);
+  line.setAttribute("aria-label", `${side.label}: ${side.health}. ${side.detail}`);
   cell.append(line);
+  if (Array.isArray(side.checks) && side.checks.length) {
+    cell.append(checkPills(side.checks));
+  }
   return cell;
 }
 
@@ -48,7 +66,7 @@ function serviceCell(side) {
     cell.append(line);
     return cell;
   }
-  return healthCell(side.label, side.health, side.detail);
+  return healthCell(side);
 }
 
 function rocker(ownership) {

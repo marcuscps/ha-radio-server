@@ -203,6 +203,45 @@ class DefinitionsTests(unittest.TestCase):
 
         self.assertEqual(rendered["vips"]["npm"]["address"], "")
 
+    def test_ha_section_is_optional(self):
+        definitions = self.valid_definitions()
+        del definitions["ha"]
+        generate.validate(definitions)
+        values = generate.values_for(definitions)
+
+        self.assertEqual(
+            values["ha.token_file"], "/etc/ha-ha/ha_token"
+        )
+        self.assertEqual(
+            values["ha.zigbee2mqtt_entity"],
+            "binary_sensor.zigbee2mqtt_running",
+        )
+        self.assertEqual(
+            values["ha.otbr_entity"],
+            "binary_sensor.openthread_border_router_running",
+        )
+
+    def test_ha_token_file_must_be_absolute(self):
+        definitions = self.valid_definitions()
+        definitions["ha"]["token_file"] = "relative/token"
+
+        with self.assertRaises(ValueError):
+            generate.validate(definitions)
+
+    def test_ha_entity_ids_are_validated(self):
+        definitions = self.valid_definitions()
+        definitions["ha"]["zigbee2mqtt_entity"] = "not an entity"
+
+        with self.assertRaises(ValueError):
+            generate.validate(definitions)
+
+    def test_nas_example_uses_the_frigate_container_name(self):
+        data = json.loads(
+            (generate.ROOT / "config/agent/nas.example.json").read_text()
+        )
+
+        self.assertEqual(data["targets"]["frigate"]["name"], "frigate")
+
     def test_monitor_template_renders_generic_services(self):
         definitions = self.valid_definitions()
         values = generate.values_for(definitions)
@@ -251,6 +290,35 @@ class DefinitionsTests(unittest.TestCase):
                 "primary": "192.0.2.21",
                 "secondary": "192.0.2.31",
             },
+        )
+        self.assertEqual(
+            rendered["ha"]["token_file"], "/etc/ha-ha/ha_token"
+        )
+        self.assertEqual(
+            [check["id"] for check in rendered["services"][2]["checks"]],
+            ["zigbee2mqtt", "otbr"],
+        )
+        self.assertEqual(
+            rendered["services"][2]["checks"][0]["primary"]["probe"],
+            {
+                "type": "ha_entity",
+                "address": "192.0.2.24",
+                "port": 8123,
+                "entity": "binary_sensor.zigbee2mqtt_running",
+                "token_file": "/etc/ha-ha/ha_token",
+            },
+        )
+        self.assertEqual(
+            rendered["services"][2]["checks"][1]["secondary"]["probe"][
+                "address"
+            ],
+            "192.0.2.34",
+        )
+        self.assertEqual(
+            rendered["services"][2]["checks"][1]["primary"]["probe"][
+                "entity"
+            ],
+            "binary_sensor.openthread_border_router_running",
         )
         self.assertEqual(
             rendered["services"][0]["primary"]["probe"],

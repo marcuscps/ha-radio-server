@@ -102,6 +102,23 @@ install -m 0644 "$ROOT"/scripts/ha-ha/dashboard/* /opt/ha-ha/dashboard/
 install -o root -g ha-monitor -m 0640 \
     "$OUT/opt/ha-ha/config.json" /opt/ha-ha/config.json
 
+echo "==> Checking the HA long-lived token"
+HA_TOKEN_FILE=$(python3 -c \
+    'import json,sys; print(json.load(open(sys.argv[1])).get("ha", {}).get("token_file", ""))' \
+    "$OUT/opt/ha-ha/config.json")
+if [ -n "$HA_TOKEN_FILE" ]; then
+    if [ ! -f "$HA_TOKEN_FILE" ]; then
+        echo "WARNING: HA token not found at $HA_TOKEN_FILE" >&2
+        echo "         Zigbee2MQTT and OTBR checks will report UNKNOWN until it is installed." >&2
+    elif command -v runuser >/dev/null 2>&1 \
+        && ! runuser -u ha-monitor -- test -r "$HA_TOKEN_FILE" 2>/dev/null; then
+        echo "WARNING: $HA_TOKEN_FILE is not readable by ha-monitor" >&2
+        echo "         Install it as root:ha-monitor with mode 0640." >&2
+    else
+        echo "    $HA_TOKEN_FILE is present"
+    fi
+fi
+
 echo "==> Installing radio ownership configuration and scripts"
 install -d -m 0755 /opt/radio-ownership
 install -o root -g root -m 0644 \

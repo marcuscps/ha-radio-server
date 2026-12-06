@@ -105,12 +105,16 @@ h2 {
   background: #36d995;
 }
 
+.health-line.DEGRADED {
+  background: #e7a33e;
+}
+
 .health-line.UNHEALTHY {
   background: #ff626b;
 }
 
 .health-line.UNKNOWN {
-  background: #e7b84f;
+  background: #65717d;
 }
 
 .health-line.STANDBY {
@@ -119,6 +123,24 @@ h2 {
 
 .health-line.unmonitored {
   background: #2f3b47;
+}
+
+.check-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.check-pill {
+  border: 1px solid currentColor;
+  border-radius: 9px;
+  padding: 1px 6px;
+  font-size: .66rem;
+  font-weight: 700;
+  line-height: 1.4;
+  cursor: help;
 }
 
 .legend {
@@ -216,15 +238,22 @@ h2 {
   color: #55d69e;
 }
 
+.DEGRADED {
+  color: #f3c969;
+}
+
 .UNHEALTHY,
 .FAULT {
   color: #ff7777;
 }
 
-.UNKNOWN,
 .NOT_VERIFIED,
 .NOT_INITIALISED {
   color: #f3c969;
+}
+
+.UNKNOWN {
+  color: #9aa8b5;
 }
 
 .STANDBY {

@@ -40,8 +40,18 @@ EXPECTED_KEYS = {
 }
 
 OPTIONAL_KEYS = {
+    "root": {"ha"},
     "endpoints": {"dashboard_clients", "npm_vip"},
+    "ha": {"token_file", "zigbee2mqtt_entity", "otbr_entity"},
 }
+
+HA_DEFAULTS = {
+    "token_file": "/etc/ha-ha/ha_token",
+    "zigbee2mqtt_entity": "binary_sensor.zigbee2mqtt_running",
+    "otbr_entity": "binary_sensor.openthread_border_router_running",
+}
+
+ENTITY_ID = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 
 PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}")
 
@@ -54,11 +64,39 @@ def fail(message):
     raise ValueError(message)
 
 
+def validate_ha(ha):
+    if not isinstance(ha, dict):
+        fail("ha must be an object")
+    if not set(ha) <= OPTIONAL_KEYS["ha"]:
+        fail("Invalid keys in definitions section: ha")
+
+    token_file = ha.get("token_file")
+    if token_file is not None:
+        if not isinstance(token_file, str) or not token_file.startswith("/"):
+            fail("ha.token_file must be an absolute path")
+        if any(char in token_file for char in ",\r\n"):
+            fail("ha.token_file contains unsafe characters")
+
+    for key in ("zigbee2mqtt_entity", "otbr_entity"):
+        entity = ha.get(key)
+        if entity is not None and (
+            not isinstance(entity, str)
+            or not ENTITY_ID.fullmatch(entity)
+        ):
+            fail(f"ha.{key} must be a Home Assistant entity ID")
+
+
 def validate(defs):
-    if not isinstance(defs, dict) or set(defs) != EXPECTED_KEYS["root"]:
+    root_required = EXPECTED_KEYS["root"]
+    root_allowed = root_required | OPTIONAL_KEYS.get("root", set())
+    if (
+        not isinstance(defs, dict)
+        or not root_required <= set(defs)
+        or not set(defs) <= root_allowed
+    ):
         fail(
-            "Definitions must contain exactly: "
-            "network, addresses, endpoints, ports, devices, names"
+            "Definitions must contain: network, addresses, endpoints, "
+            "ports, devices, names (optional: ha)"
         )
 
     for section in (
@@ -71,6 +109,9 @@ def validate(defs):
         allowed = required | OPTIONAL_KEYS.get(section, set())
         if not required <= set(value) or not set(value) <= allowed:
             fail(f"Invalid keys in definitions section: {section}")
+
+    if "ha" in defs:
+        validate_ha(defs["ha"])
 
     interface = defs["network"]["interface"]
     if not isinstance(interface, str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,15}", interface):
@@ -178,6 +219,9 @@ def values_for(defs):
         values["endpoints.dashboard_clients"]
     )
     values.setdefault("endpoints.npm_vip", "")
+
+    for key, default in HA_DEFAULTS.items():
+        values.setdefault(f"ha.{key}", default)
 
     return values
 

@@ -168,7 +168,7 @@ It monitors:
 - Primary and standby HAOS host reachability.
 - A configurable list of services, each with a primary and secondary side.
 
-The service list is data-driven. Each side declares a probe of type `http`, `tcp` or `dns`:
+The service list is data-driven. Each side declares a probe of type `http`, `tcp`, `dns`, `agent` or `ha_entity`:
 
 | Service | Primary probe | Secondary probe |
 |---|---|---|
@@ -186,6 +186,45 @@ Each service side can also declare `expected_state`:
 
 Host targets use the same idea through the optional `expected_stopped_hosts` list, which names entries in `targets` that are normally stopped. In the current topology the standby HAOS host is listed there, while the NPM, Home Assistant and Inadyn secondary service sides set `expected_state: "stopped"`. When those instances are promoted, remove `expected_state` (or set it to `"running"`) and remove the host from `expected_stopped_hosts` so that a missing probe becomes a real fault.
 
+A service can also declare a `checks` list for sub-components that share the service's host. Home Assistant uses this for the two radio apps:
+
+```json
+"checks": [
+  {
+    "id": "zigbee2mqtt",
+    "label": "Z2M",
+    "primary": {"probe": {
+      "type": "ha_entity",
+      "address": "192.0.2.24",
+      "port": 8123,
+      "entity": "binary_sensor.zigbee2mqtt_running",
+      "token_file": "/etc/ha-ha/ha_token"
+    }},
+    "secondary": {"probe": {
+      "type": "ha_entity",
+      "address": "192.0.2.34",
+      "port": 8123,
+      "entity": "binary_sensor.zigbee2mqtt_running",
+      "token_file": "/etc/ha-ha/ha_token"
+    }}
+  }
+]
+```
+
+Each check inherits its parent side's `expected_state`. The `ha_entity` probe reads `GET /api/states/<entity>` with a long-lived token and treats `on` as healthy, `off` or `unavailable` as not running, `unknown` as indeterminate, and a missing or unreadable token or a `401`/`403` response as `UNKNOWN`. A `404` means the entity is not present and is treated as not running.
+
+The Home Assistant row aggregates its core probe and its checks:
+
+- Core down: `UNHEALTHY`.
+- Core up and every check healthy: `HEALTHY`.
+- Core up and any check down: `DEGRADED`.
+- Any indeterminate probe: `UNKNOWN`.
+- Expected-stopped side: `STANDBY`.
+
+`DEGRADED` is an amber state and is included in the Host summary, so a running HA with a stopped Zigbee2MQTT or OTBR app no longer appears green. The monitor includes the same checks in its failback stability calculation.
+
+The token path is `ha.token_file` in the definitions (default `/etc/ha-ha/ha_token`). The entity IDs are `ha.zigbee2mqtt_entity` and `ha.otbr_entity`. Install the token on the Pi as `root:ha-monitor`, mode `0640`. `install.sh` warns, but does not fail, when the token is missing or unreadable; the checks then report `UNKNOWN` rather than a false fault.
+
 The `services` list is required and must be non-empty. There is no built-in fallback: a configuration without services is rejected rather than silently monitoring less than intended.
 
 Inadyn runs as an LXC on Proxmox and as a Docker container on the NAS. Both instances maintain the same `ha.bonitoes.xyz` record and do not listen on a port. The Pi therefore queries the host probe agents for instance state: the Proxmox LXC and the NAS Docker container. A separate single-sided service checks the shared DNS record. The agent check proves the instance state; the DNS check proves the observable result. Neither check alone proves the other.
@@ -200,7 +239,7 @@ Some services have no network endpoint to probe. Inadyn is the current example: 
 - Example configurations: `config/agent/proxmox.example.json` and `config/agent/nas.example.json`. The NAS example includes the single-instance `frigate`, `nextcloud` and `nextcloud-mariadb` Docker containers.
 - Installer: `scripts/agent/install-agent.sh --config FILE`.
 
-A `docker` target's `name` must match `docker inspect` exactly. A Compose-created container is often named `<project>-<service>-1` (for example `frigate-frigate-1`), not just `frigate`.
+A `docker` target's `name` must match `docker inspect` exactly. A Compose-created container is often named `<project>-<service>-1`, not just `<service>`, so check `docker ps` rather than assuming the service name. The NAS example uses the observed names `frigate`, `nextcloud` and `nextcloud-mariadb`.
 
 The agent binds to the address and port in its configuration (port 8099 in the examples) and exposes:
 
