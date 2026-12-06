@@ -32,7 +32,11 @@
   },
   "ha": {
     "token_file": "/etc/ha-ha/ha_token",
+    "control_token_file": "/etc/ha-ha/ha_token",
+    "controls_enabled": false,
     "zigbee2mqtt_entity": "binary_sensor.zigbee2mqtt_running",
-    "otbr_entity": "binary_sensor.openthread_border_router_running"
+    "otbr_entity": "binary_sensor.openthread_border_router_running",
+    "zigbee2mqtt_addon": "45df7312_zigbee2mqtt",
+    "otbr_addon": "core_openthread_border_router"
   }
 }

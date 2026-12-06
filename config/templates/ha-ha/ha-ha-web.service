@@ -1,5 +1,5 @@
 [Unit]
-Description=Home Assistant Resilience Read-Only Web Dashboard
+Description=Home Assistant Resilience Web Dashboard
 Wants=network-online.target
 Requires=ha-dashboard-firewall.service
 After=network-online.target ha-dashboard-firewall.service

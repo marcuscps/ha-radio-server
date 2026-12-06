@@ -143,6 +143,36 @@ h2 {
   cursor: help;
 }
 
+.check-pill.control {
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.check-pill.control:hover {
+  background: rgba(232, 237, 242, .1);
+}
+
+.check-pill.control:focus-visible {
+  outline: 2px solid #e8edf2;
+  outline-offset: 2px;
+}
+
+.check-pill.control:disabled {
+  cursor: wait;
+  opacity: .65;
+}
+
+.control-message {
+  min-height: 1.2em;
+  margin: 10px 0 6px;
+  font-size: .85rem;
+}
+
+.control-message.error {
+  color: #ff7777;
+}
+
 .legend {
   display: block;
   margin-bottom: 6px;

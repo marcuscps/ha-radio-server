@@ -11,7 +11,7 @@ async function refresh() {
 
   try {
     const data = await fetchStatus();
-    renderStatus(data);
+    renderStatus(data, refresh);
     refreshed.textContent =
       `Last refreshed: ${new Date(data.generated_at).toLocaleString()}`;
   } catch (error) {

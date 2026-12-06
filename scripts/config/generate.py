@@ -42,16 +42,24 @@ EXPECTED_KEYS = {
 OPTIONAL_KEYS = {
     "root": {"ha"},
     "endpoints": {"dashboard_clients", "npm_vip"},
-    "ha": {"token_file", "zigbee2mqtt_entity", "otbr_entity"},
+    "ha": {
+        "token_file", "control_token_file", "controls_enabled",
+        "zigbee2mqtt_entity", "otbr_entity",
+        "zigbee2mqtt_addon", "otbr_addon",
+    },
 }
 
 HA_DEFAULTS = {
     "token_file": "/etc/ha-ha/ha_token",
+    "controls_enabled": False,
     "zigbee2mqtt_entity": "binary_sensor.zigbee2mqtt_running",
     "otbr_entity": "binary_sensor.openthread_border_router_running",
+    "zigbee2mqtt_addon": "45df7312_zigbee2mqtt",
+    "otbr_addon": "core_openthread_border_router",
 }
 
 ENTITY_ID = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
+ADDON_SLUG = re.compile(r"[A-Za-z0-9_-]+")
 
 PLACEHOLDER = re.compile(r"\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}")
 
@@ -70,12 +78,19 @@ def validate_ha(ha):
     if not set(ha) <= OPTIONAL_KEYS["ha"]:
         fail("Invalid keys in definitions section: ha")
 
-    token_file = ha.get("token_file")
-    if token_file is not None:
-        if not isinstance(token_file, str) or not token_file.startswith("/"):
-            fail("ha.token_file must be an absolute path")
-        if any(char in token_file for char in ",\r\n"):
-            fail("ha.token_file contains unsafe characters")
+    for key in ("token_file", "control_token_file"):
+        token_file = ha.get(key)
+        if token_file is not None:
+            if not isinstance(token_file, str) or not token_file.startswith("/"):
+                fail(f"ha.{key} must be an absolute path")
+            if any(char in token_file for char in ",\r\n"):
+                fail(f"ha.{key} contains unsafe characters")
+
+    controls_enabled = ha.get("controls_enabled")
+    if controls_enabled is not None and not isinstance(
+        controls_enabled, bool
+    ):
+        fail("ha.controls_enabled must be true or false")
 
     for key in ("zigbee2mqtt_entity", "otbr_entity"):
         entity = ha.get(key)
@@ -84,6 +99,14 @@ def validate_ha(ha):
             or not ENTITY_ID.fullmatch(entity)
         ):
             fail(f"ha.{key} must be a Home Assistant entity ID")
+
+    for key in ("zigbee2mqtt_addon", "otbr_addon"):
+        addon = ha.get(key)
+        if addon is not None and (
+            not isinstance(addon, str)
+            or not ADDON_SLUG.fullmatch(addon)
+        ):
+            fail(f"ha.{key} must be a Home Assistant add-on slug")
 
 
 def validate(defs):
@@ -223,6 +246,8 @@ def values_for(defs):
     for key, default in HA_DEFAULTS.items():
         values.setdefault(f"ha.{key}", default)
 
+    values.setdefault("ha.control_token_file", values["ha.token_file"])
+
     return values
 
 
@@ -232,6 +257,8 @@ def render(source, values, name):
         if key not in values:
             fail(f"{name}: unknown placeholder {{{{{key}}}}}")
         value = values[key]
+        if isinstance(value, bool):
+            return "true" if value else "false"
         if not isinstance(value, (str, int)):
             fail(f"{name}: unsupported placeholder value for {key}")
         return str(value)

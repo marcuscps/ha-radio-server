@@ -193,6 +193,10 @@ A service can also declare a `checks` list for sub-components that share the ser
   {
     "id": "zigbee2mqtt",
     "label": "Z2M",
+    "control": {
+      "adapter": "ha_addon",
+      "addon": "45df7312_zigbee2mqtt"
+    },
     "primary": {"probe": {
       "type": "ha_entity",
       "address": "192.0.2.24",
@@ -224,6 +228,21 @@ The Home Assistant row aggregates its core probe and its checks:
 `DEGRADED` is an amber state and is included in the Host summary, so a running HA with a stopped Zigbee2MQTT or OTBR app no longer appears green. The monitor includes the same checks in its failback stability calculation.
 
 The token path is `ha.token_file` in the definitions (default `/etc/ha-ha/ha_token`). The entity IDs are `ha.zigbee2mqtt_entity` and `ha.otbr_entity`. Install the token on the Pi as `root:ha-monitor`, mode `0640`. `install.sh` warns, but does not fail, when the token is missing or unreadable; the checks then report `UNKNOWN` rather than a false fault.
+
+#### HA radio app controls
+
+The dashboard is read-only unless `ha.controls_enabled` is explicitly set to `true`. When enabled, the `Z2M` and `OTBR` pills on the **active** Home Assistant side become buttons. Clicking one asks for confirmation, then the dashboard calls `hassio.addon_start` or `hassio.addon_stop` through the Home Assistant REST API with the add-on slug from `ha.zigbee2mqtt_addon` or `ha.otbr_addon`.
+
+Controls are deliberately narrow:
+
+- Only the side that the controller records as the active HA owner is controllable. The standby side stays read-only.
+- The controller state must be `PRIMARY_ACTIVE` or `SECONDARY_ACTIVE`; pending, fault and unknown states are refused.
+- When the radio collector is fresh, a radio owner that differs from the HA owner, or an inconsistent radio record, is refused.
+- The current app state is re-probed before the call. An indeterminate state is never toggled blindly, and an app that is already in the requested state is reported without a service call.
+- Requests must be same-origin JSON with the per-process control token from `/api/status` in the `X-HA-Control-Token` header. A global lock allows one control action at a time.
+- Each call is appended to `/var/lib/ha-resilience/control-audit.jsonl` with the source address, side, add-on, action and result.
+
+The control token path is `ha.control_token_file`, defaulting to `ha.token_file`. It must belong to a Home Assistant admin user; a token that can read entity states is not necessarily allowed to call Supervisor services. `install.sh` warns if the token is missing or unreadable when controls are enabled. Enabling controls does not enable host switching, failover or radio ownership changes; those remain manual operations outside this page.
 
 The `services` list is required and must be non-empty. There is no built-in fallback: a configuration without services is rejected rather than silently monitoring less than intended.
 

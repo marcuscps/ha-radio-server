@@ -1,3 +1,8 @@
+import { postControl } from "./api.js";
+
+let controlToken = null;
+let controlsEnabled = false;
+
 function statusClass(value) {
   const name = String(value ?? "UNKNOWN")
     .trim()
@@ -26,22 +31,82 @@ function factList(container, entries) {
   }
 }
 
-function checkPills(checks) {
+function setControlMessage(text, isError = false) {
+  const region = document.getElementById("control-message");
+  if (!region) return;
+  region.textContent = text || "";
+  region.className = isError
+    ? "control-message error"
+    : "control-message muted";
+}
+
+async function requestToggle(button, check, side, control, refresh) {
+  const verb = control.action === "start" ? "Start" : "Stop";
+  const warning = control.action === "stop"
+    ? " This will disconnect Zigbee or Thread devices until it is started again."
+    : "";
+  const confirmed = window.confirm(
+    `${verb} ${check.label} on the ${side.label} Home Assistant?${warning}`,
+  );
+  if (!confirmed) return;
+
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = `${check.label}…`;
+  setControlMessage(`${verb} requested for ${check.label} on ${side.label}…`);
+
+  try {
+    const result = await postControl({
+      service: control.service || "home_assistant",
+      check: check.id,
+      action: control.action,
+      token: controlToken,
+    });
+    setControlMessage(
+      result.message || `${verb} ${check.label}: ${result.result}.`,
+    );
+    if (typeof refresh === "function") refresh();
+  } catch (error) {
+    setControlMessage(`${verb} ${check.label} failed: ${error.message}`, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = original;
+  }
+}
+
+function checkPills(checks, side, refresh) {
   const pills = element("div", "check-pills");
   for (const check of checks) {
-    const pill = element(
-      "span",
-      `check-pill ${statusClass(check.health)}`,
-      check.label,
-    );
-    pill.title = `${check.label}: ${check.health}`;
-    pill.setAttribute("aria-label", `${check.label}: ${check.health}`);
+    const control = check.control;
+    const classes = `check-pill ${statusClass(check.health)}`;
+
+    if (control?.enabled) {
+      const button = element("button", `${classes} control`, check.label);
+      button.type = "button";
+      button.title = `${check.label}: ${check.health}. Click to ${control.action}.`;
+      button.setAttribute(
+        "aria-label",
+        `${check.label}: ${check.health}. ${control.action === "start" ? "Start" : "Stop"} ${check.label} on ${side.label}.`,
+      );
+      button.addEventListener("click", () => {
+        requestToggle(button, check, side, control, refresh);
+      });
+      pills.append(button);
+      continue;
+    }
+
+    const pill = element("span", classes, check.label);
+    const reason = control?.reason;
+    pill.title = reason
+      ? `${check.label}: ${check.health}. ${reason}`
+      : `${check.label}: ${check.health}`;
+    pill.setAttribute("aria-label", pill.title);
     pills.append(pill);
   }
   return pills;
 }
 
-function healthCell(side) {
+function healthCell(side, refresh) {
   const cell = element("div", "switch-cell");
   cell.append(element("span", "switch-cell-label", side.label));
   const line = element("div", `health-line ${statusClass(side.health)}`);
@@ -50,12 +115,12 @@ function healthCell(side) {
   line.setAttribute("aria-label", `${side.label}: ${side.health}. ${side.detail}`);
   cell.append(line);
   if (Array.isArray(side.checks) && side.checks.length) {
-    cell.append(checkPills(side.checks));
+    cell.append(checkPills(side.checks, side, refresh));
   }
   return cell;
 }
 
-function serviceCell(side) {
+function serviceCell(side, refresh) {
   if (!side) {
     const cell = element("div", "switch-cell");
     cell.append(element("span", "switch-cell-label", "—"));
@@ -66,7 +131,7 @@ function serviceCell(side) {
     cell.append(line);
     return cell;
   }
-  return healthCell(side);
+  return healthCell(side, refresh);
 }
 
 function rocker(ownership) {
@@ -87,7 +152,7 @@ function rocker(ownership) {
   return control;
 }
 
-function renderServices(container, services) {
+function renderServices(container, services, refresh) {
   const header = element("div", "switch-row switch-header");
   header.append(
     element("div", null, ""),
@@ -108,9 +173,9 @@ function renderServices(container, services) {
     row.setAttribute("role", "row");
     row.append(
       element("div", "switch-label", service.label),
-      serviceCell(service.primary),
+      serviceCell(service.primary, refresh),
       rocker(service.ownership),
-      serviceCell(service.secondary),
+      serviceCell(service.secondary, refresh),
     );
     container.append(row);
     previousRow = row;
@@ -138,7 +203,17 @@ function renderEvents(container, events) {
   }
 }
 
-export function renderStatus(data) {
+export function renderStatus(data, refresh) {
+  controlsEnabled = Boolean(data.control?.enabled);
+  controlToken = data.control?.token || null;
+
+  const sub = document.querySelector(".sub");
+  if (sub) {
+    sub.textContent = controlsEnabled
+      ? "System overview · HA radio app controls enabled"
+      : "Read-only system overview · Pi controller";
+  }
+
   const ownership = document.getElementById("ownership");
   ownership.replaceChildren();
   factList(ownership, {
@@ -152,7 +227,11 @@ export function renderStatus(data) {
   monitorRow.append(element("strong", "status", data.monitor));
   ownership.append(monitorRow);
 
-  renderServices(document.getElementById("switchboard"), data.services);
+  renderServices(
+    document.getElementById("switchboard"),
+    data.services,
+    refresh,
+  );
   factList(document.getElementById("infrastructure"), data.infrastructure);
   renderEvents(document.getElementById("events"), data.events);
 }

@@ -22,8 +22,9 @@
 <div id="switchboard" class="switchboard" role="table" aria-label="Service health and ownership">
 <div class="muted">Loading service status…</div>
 </div>
+<p id="control-message" class="control-message muted" role="status" aria-live="polite"></p>
 <small class="legend">Health: <span class="HEALTHY">healthy</span> · <span class="DEGRADED">degraded</span> · <span class="UNHEALTHY">unhealthy</span> · <span class="UNKNOWN">unknown</span> · <span class="STANDBY">standby (expected stopped)</span> · <span class="unmonitored">not probed</span>.</small>
-<small>Home Assistant pills show the Zigbee2MQTT and OpenThread Border Router app checks; any failed check degrades the HA row.</small>
+<small>Home Assistant pills show the Zigbee2MQTT and OpenThread Border Router app checks; any failed check degrades the HA row. When controls are enabled, an active-side pill is a button that asks for confirmation before starting or stopping that app.</small>
 <small>Rockers show recorded ownership only. They are not controls.</small>
 </section>
 
@@ -38,7 +39,7 @@
 </section>
 
 <footer>
-<p>Live probes are instantaneous observations, not the monitor's debounced health decisions. VIP ownership is inferred by comparing the VIP's observed MAC address with each side's MAC address. Radio ownership is reported by the read-only status collector. This page cannot perform switching or control infrastructure.</p>
+<p>Live probes are instantaneous observations, not the monitor's debounced health decisions. VIP ownership is inferred by comparing the VIP's observed MAC address with each side's MAC address. Radio ownership is reported by the read-only status collector. This page cannot perform host switching or control infrastructure; it can only start or stop the configured HA radio apps when controls are enabled.</p>
 <p id="refreshed" class="muted">Waiting for first update</p>
 </footer>
 </main>

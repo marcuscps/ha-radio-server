@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Read-only web dashboard for HA resilience diagnostics."""
+"""Web dashboard for HA resilience diagnostics."""
 
 import argparse
 import concurrent.futures
 import json
 import logging
 import os
+import secrets
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,6 +27,14 @@ DASHBOARD_DIR = Path(os.environ.get(
     "HA_DASHBOARD_DIR",
     str(Path(__file__).resolve().parent / "dashboard"),
 ))
+
+CONTROL_AUDIT = Path("/var/lib/ha-resilience/control-audit.jsonl")
+CONTROL_TOKEN = secrets.token_urlsafe(32)
+CONTROL_LOCK = threading.Lock()
+CONTROL_TIMEOUT = 15
+CONTROL_MAX_BODY = 4096
+CONTROL_ACTIONS = {"start": "addon_start", "stop": "addon_stop"}
+ACTIVE_CONTROLLER_STATES = {"PRIMARY_ACTIVE", "SECONDARY_ACTIVE"}
 
 STATIC_ROUTES = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -162,6 +172,40 @@ def vip_fact(result, expected_owner=None):
     return {"text": f"unknown ({mac})", "status": "UNKNOWN"}
 
 
+def radio_status_fresh(data):
+    checked = data.get("checked_at")
+    if not isinstance(checked, str):
+        return False
+    try:
+        parsed = datetime.fromisoformat(checked)
+    except ValueError:
+        return False
+    if parsed.tzinfo is None:
+        return False
+    return (datetime.now(timezone.utc) - parsed).total_seconds() <= 60
+
+
+def radio_control_state():
+    """Return the recorded radio owner only when the collector is fresh."""
+    try:
+        data = json.loads(RADIO_STATUS.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {"owner": None, "consistent": None, "fresh": False}
+
+    if not isinstance(data, dict) or data.get("error"):
+        return {"owner": None, "consistent": None, "fresh": False}
+
+    owner = data.get("recorded_owner")
+    if owner not in {"primary", "secondary"}:
+        owner = None
+
+    return {
+        "owner": owner,
+        "consistent": data.get("owner_consistent"),
+        "fresh": radio_status_fresh(data),
+    }
+
+
 def radio_fact():
     try:
         data = json.loads(RADIO_STATUS.read_text())
@@ -174,18 +218,7 @@ def radio_fact():
     if data.get("error"):
         return {"text": "error", "status": "UNKNOWN"}
 
-    checked = data.get("checked_at")
-    if not isinstance(checked, str):
-        return {"text": "stale", "status": "UNKNOWN"}
-    try:
-        parsed = datetime.fromisoformat(checked)
-    except ValueError:
-        return {"text": "stale", "status": "UNKNOWN"}
-    if parsed.tzinfo is None:
-        return {"text": "stale", "status": "UNKNOWN"}
-    if (
-        datetime.now(timezone.utc) - parsed
-    ).total_seconds() > 60:
+    if not radio_status_fresh(data):
         return {"text": "stale", "status": "UNKNOWN"}
 
     owner = data.get("recorded_owner")
@@ -266,6 +299,337 @@ def ha_entity_probe(address, port, entity, token_file, timeout):
     if state in {"off", "unavailable"}:
         return False
     return None
+
+
+def ha_settings(config):
+    ha = config.get("ha")
+    return ha if isinstance(ha, dict) else {}
+
+
+def controls_enabled(config):
+    return ha_settings(config).get("controls_enabled") is True
+
+
+def control_context(config, controller_data, radio_state=None):
+    """Decide whether the active HA side may be controlled.
+
+    Controls require an explicitly enabled configuration, a valid active
+    controller state, a known owner and, when the radio collector is fresh,
+    a matching radio owner.
+    """
+    context = {
+        "enabled": controls_enabled(config),
+        "active": False,
+        "owner": None,
+        "state": controller_data.get("state"),
+        "reason": None,
+    }
+    if not context["enabled"]:
+        context["reason"] = "Controls are disabled in the configuration."
+        return context
+
+    if controller_data.get("validation") != "VALID":
+        context["reason"] = "Controller state is not valid."
+        return context
+
+    if context["state"] not in ACTIVE_CONTROLLER_STATES:
+        context["reason"] = (
+            f"Controller state is {context['state']}; "
+            "controls require an active owner."
+        )
+        return context
+
+    owner = controller_data.get("owner")
+    if owner not in {"primary", "secondary"}:
+        context["reason"] = "The active Home Assistant owner is unknown."
+        return context
+
+    if radio_state is None:
+        radio_state = radio_control_state()
+
+    if radio_state["fresh"] and radio_state["consistent"] is False:
+        context["reason"] = (
+            "Radio ownership is inconsistent; refusing to control apps."
+        )
+        return context
+
+    if (
+        radio_state["fresh"]
+        and radio_state["owner"] in {"primary", "secondary"}
+        and radio_state["owner"] != owner
+    ):
+        context["reason"] = (
+            f"Radio ownership is recorded as {radio_state['owner']}, "
+            f"not {owner}."
+        )
+        return context
+
+    context["owner"] = owner
+    context["active"] = True
+    return context
+
+
+def control_status(context):
+    payload = {
+        "enabled": context["enabled"],
+        "active": context["active"],
+        "owner": context["owner"],
+        "reason": context["reason"],
+    }
+    if context["enabled"]:
+        payload["token"] = CONTROL_TOKEN
+    return payload
+
+
+def check_control(check, side, value, context):
+    """Return the UI control state for a check, or None if not controllable."""
+    spec = check.get("control")
+    if not isinstance(spec, dict) or spec.get("adapter") != "ha_addon":
+        return None
+    addon = spec.get("addon")
+    if not isinstance(addon, str) or not addon:
+        return None
+    if not context["enabled"]:
+        return None
+    if not context["active"]:
+        return {
+            "enabled": False,
+            "action": None,
+            "reason": context["reason"] or "Controls are not available.",
+        }
+    if context["owner"] != side:
+        return {
+            "enabled": False,
+            "action": None,
+            "reason": (
+                "Only the active Home Assistant side can be controlled."
+            ),
+        }
+    if value is None:
+        return {
+            "enabled": False,
+            "action": None,
+            "reason": "The current app state is unknown.",
+        }
+    return {
+        "enabled": True,
+        "action": "stop" if value else "start",
+        "reason": None,
+    }
+
+
+def find_control_check(services, service_id, check_id):
+    for service in services:
+        if not isinstance(service, dict):
+            continue
+        if service_id is not None and service.get("id") != service_id:
+            continue
+        for check in service_checks(service):
+            if check.get("id") != check_id:
+                continue
+            spec = check.get("control")
+            if (
+                isinstance(spec, dict)
+                and spec.get("adapter") == "ha_addon"
+                and isinstance(spec.get("addon"), str)
+                and spec["addon"]
+            ):
+                return service, check
+    return None, None
+
+
+def ha_service_call(
+    address, port, token, domain, service, data, timeout=CONTROL_TIMEOUT
+):
+    """Call a Home Assistant service. Returns (ok, detail)."""
+    url = f"http://{address}:{port}/api/services/{domain}/{service}"
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(data).encode(),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "ha-resilience-dashboard/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            if response.status == 200:
+                return True, f"Home Assistant accepted {service}."
+            return False, f"Home Assistant returned HTTP {response.status}."
+    except urllib.error.HTTPError as error:
+        if error.code == 401:
+            return False, "Home Assistant rejected the control token (401)."
+        if error.code == 403:
+            return False, (
+                "Home Assistant refused the control token (403); "
+                "it needs an admin user."
+            )
+        if error.code == 404:
+            return False, (
+                "Home Assistant did not recognise the add-on or service "
+                "(404)."
+            )
+        try:
+            detail = error.read(512).decode("utf-8", "replace").strip()
+        except OSError:
+            detail = ""
+        message = f"Home Assistant returned HTTP {error.code}."
+        if detail:
+            message += f" {detail}"
+        return False, message
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        return False, f"Home Assistant control request failed: {exc}."
+
+
+def append_control_audit(entry):
+    try:
+        CONTROL_AUDIT.parent.mkdir(parents=True, exist_ok=True)
+        with CONTROL_AUDIT.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(entry, separators=(",", ":")) + "\n"
+            )
+    except OSError:
+        logging.exception("Unable to write control audit entry")
+
+
+def perform_control(config, payload, source, controller_data=None):
+    """Validate and execute one HA add-on start or stop request."""
+    if not controls_enabled(config):
+        return 403, {"ok": False, "error": "Controls are disabled."}
+
+    if not isinstance(payload, dict):
+        return 400, {
+            "ok": False,
+            "error": "Control request must be a JSON object.",
+        }
+
+    service_id = payload.get("service")
+    check_id = payload.get("check")
+    action = payload.get("action")
+
+    if service_id is not None and not isinstance(service_id, str):
+        return 400, {"ok": False, "error": "service must be a string."}
+    if not isinstance(check_id, str) or not check_id:
+        return 400, {"ok": False, "error": "A check id is required."}
+    if action not in CONTROL_ACTIONS:
+        return 400, {
+            "ok": False,
+            "error": "Action must be 'start' or 'stop'.",
+        }
+
+    if controller_data is None:
+        controller_data = controller_snapshot()[0]
+
+    context = control_context(config, controller_data)
+    if not context["active"]:
+        return 409, {
+            "ok": False,
+            "error": context["reason"] or "Controls are not available.",
+        }
+
+    side = context["owner"]
+    services = service_specs(config)
+    service, check = find_control_check(services, service_id, check_id)
+    if check is None:
+        return 404, {
+            "ok": False,
+            "error": f"Unknown controllable check: {check_id}.",
+        }
+
+    probe = check_side_probe(check, side)
+    if probe is None:
+        return 409, {
+            "ok": False,
+            "error": "The active side has no probe for this app.",
+        }
+
+    value = probe_value(probe, config["probe_timeout_seconds"])
+    if value is None:
+        return 409, {
+            "ok": False,
+            "error": (
+                "The current app state is unknown; refusing to toggle."
+            ),
+        }
+
+    if action == "start" and value is True:
+        return 200, {
+            "ok": True,
+            "result": "already_running",
+            "check": check_id,
+            "action": action,
+            "side": side,
+        }
+    if action == "stop" and value is False:
+        return 200, {
+            "ok": True,
+            "result": "already_stopped",
+            "check": check_id,
+            "action": action,
+            "side": side,
+        }
+
+    addon = check["control"]["addon"]
+    address = probe.get("address")
+    port = probe.get("port")
+    if (
+        not isinstance(address, str)
+        or isinstance(port, bool)
+        or not isinstance(port, int)
+    ):
+        return 500, {
+            "ok": False,
+            "error": "The active HA probe has no usable address.",
+        }
+
+    ha = ha_settings(config)
+    token_file = ha.get("control_token_file") or ha.get("token_file")
+    token = (
+        read_token(token_file)
+        if isinstance(token_file, str) and token_file
+        else None
+    )
+    if token is None:
+        return 503, {
+            "ok": False,
+            "error": "The Home Assistant control token is unavailable.",
+        }
+
+    ok, detail = ha_service_call(
+        address,
+        port,
+        token,
+        "hassio",
+        CONTROL_ACTIONS[action],
+        {"addon": addon},
+    )
+
+    append_control_audit({
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "source": source,
+        "service": service.get("id") if isinstance(service, dict) else None,
+        "check": check_id,
+        "addon": addon,
+        "side": side,
+        "address": address,
+        "action": action,
+        "result": "success" if ok else "failure",
+        "detail": detail,
+    })
+
+    if not ok:
+        return 502, {"ok": False, "error": detail}
+
+    return 200, {
+        "ok": True,
+        "result": "started" if action == "start" else "stopped",
+        "check": check_id,
+        "action": action,
+        "side": side,
+        "message": detail,
+    }
 
 
 EXPECTED_STATES = ("running", "stopped")
@@ -546,7 +910,7 @@ def service_side_health(service, service_id, side, side_spec, results):
     )
 
 
-def build_service_rows(services, results, components):
+def build_service_rows(services, results, components, control=None):
     rows = []
 
     for service in services:
@@ -587,16 +951,23 @@ def build_service_rows(services, results, components):
             for check in service_checks(service):
                 if check_side_probe(check, side) is None:
                     continue
-                checks.append({
+                value = results.get(
+                    f"check:{service_id}:{side}:{check['id']}"
+                )
+                item = {
                     "id": check["id"],
                     "label": check.get("label") or check["id"],
-                    "health": health(
-                        results.get(
-                            f"check:{service_id}:{side}:{check['id']}"
-                        ),
-                        stopped,
-                    ),
-                })
+                    "health": health(value, stopped),
+                }
+                control_state = (
+                    check_control(check, side, value, control)
+                    if isinstance(control, dict)
+                    else None
+                )
+                if control_state is not None:
+                    control_state["service"] = service_id
+                    item["control"] = control_state
+                checks.append(item)
 
             if checks:
                 detail = "; ".join(
@@ -934,6 +1305,7 @@ def collect_status():
 
     controller_data, events = controller_snapshot()
     components = controller_data.get("components", {})
+    control = control_context(config, controller_data)
 
     infrastructure = {
         f"Pi interface ({interface})": interface_status,
@@ -970,25 +1342,33 @@ def collect_status():
             build_host_row(
                 services, results, controller_data, stopped_hosts
             ),
-            *build_service_rows(services, results, components),
+            *build_service_rows(services, results, components, control),
         ],
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "controller": controller_data,
         "monitor": monitor_status(),
         "infrastructure": infrastructure,
         "events": events,
-        "mode": "READ_ONLY",
+        "control": control_status(control),
+        "mode": "CONTROL_ENABLED" if control["enabled"] else "READ_ONLY",
     }
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "HAResilienceDashboard/1.0"
+    server_version = "HAResilienceDashboard/1.1"
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
 
         if path == "/api/status":
             self.send_status()
+            return
+
+        if path == "/api/control":
+            self.send_json(405, {
+                "ok": False,
+                "error": "Control requests must use POST.",
+            })
             return
 
         route = STATIC_ROUTES.get(path)
@@ -1022,6 +1402,10 @@ class Handler(BaseHTTPRequestHandler):
 
         self.respond(200, "application/json", body)
 
+    def send_json(self, status, payload):
+        body = json.dumps(payload, separators=(",", ":")).encode()
+        self.respond(status, "application/json", body)
+
     def respond(self, status, content_type, body):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -1033,7 +1417,97 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        self.send_error(405, "Read-only dashboard")
+        path = self.path.split("?", 1)[0]
+        if path == "/api/control":
+            self.handle_control()
+            return
+
+        self.send_json(405, {
+            "ok": False,
+            "error": "Read-only endpoint.",
+        })
+
+    def handle_control(self):
+        origin = self.headers.get("Origin")
+        if origin:
+            host = self.headers.get("Host", "")
+            allowed = {f"http://{host}", f"https://{host}"}
+            if origin not in allowed:
+                self.send_json(403, {
+                    "ok": False,
+                    "error": "Cross-origin control request refused.",
+                })
+                return
+
+        token = self.headers.get("X-HA-Control-Token", "")
+        if not secrets.compare_digest(token, CONTROL_TOKEN):
+            self.send_json(403, {
+                "ok": False,
+                "error": "Missing or invalid control token.",
+            })
+            return
+
+        content_type = (
+            self.headers.get("Content-Type", "")
+            .split(";", 1)[0]
+            .strip()
+            .lower()
+        )
+        if content_type != "application/json":
+            self.send_json(415, {
+                "ok": False,
+                "error": "Control requests must be JSON.",
+            })
+            return
+
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            length = 0
+        if length <= 0:
+            self.send_json(400, {
+                "ok": False,
+                "error": "A JSON request body is required.",
+            })
+            return
+        if length > CONTROL_MAX_BODY:
+            self.send_json(413, {
+                "ok": False,
+                "error": "Control request body is too large.",
+            })
+            return
+
+        try:
+            payload = json.loads(self.rfile.read(length))
+        except (ValueError, UnicodeError):
+            self.send_json(400, {
+                "ok": False,
+                "error": "Invalid JSON control request.",
+            })
+            return
+
+        if not CONTROL_LOCK.acquire(blocking=False):
+            self.send_json(409, {
+                "ok": False,
+                "error": "Another control action is in progress.",
+            })
+            return
+
+        try:
+            config = read_config()
+            status, response = perform_control(
+                config, payload, self.client_address[0]
+            )
+        except Exception:
+            logging.exception("Control request failed")
+            status, response = 500, {
+                "ok": False,
+                "error": "Control request failed.",
+            }
+        finally:
+            CONTROL_LOCK.release()
+
+        self.send_json(status, response)
 
     def log_message(self, fmt, *args):
         logging.info("%s - %s", self.address_string(), fmt % args)
@@ -1050,8 +1524,7 @@ def main():
 
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
-    logging.info("Read-only dashboard listening on %s:%s",
-                 args.host, args.port)
+    logging.info("Dashboard listening on %s:%s", args.host, args.port)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

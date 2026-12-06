@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
@@ -1085,7 +1086,390 @@ class DashboardTests(unittest.TestCase):
     def test_post_is_explicitly_rejected(self):
         source = MODULE.read_text()
         self.assertIn("def do_POST(self):", source)
-        self.assertIn("self.send_error(405", source)
+        self.assertIn('path == "/api/control"', source)
+        self.assertIn('"Read-only endpoint."', source)
+
+
+class ControlTests(unittest.TestCase):
+
+    def control_config(self, enabled=True):
+        probe = {
+            "type": "ha_entity",
+            "address": "192.0.2.24",
+            "port": 8123,
+            "entity": "binary_sensor.zigbee2mqtt_running",
+            "token_file": "/tmp/ha_token",
+        }
+        secondary_probe = dict(probe, address="192.0.2.34")
+        return {
+            "probe_timeout_seconds": 3,
+            "ha": {
+                "token_file": "/tmp/ha_token",
+                "control_token_file": "/tmp/ha_token",
+                "controls_enabled": enabled,
+            },
+            "services": [{
+                "id": "home_assistant",
+                "label": "Home Assistant",
+                "primary": {"probe": probe},
+                "secondary": {"probe": secondary_probe},
+                "checks": [{
+                    "id": "zigbee2mqtt",
+                    "label": "Z2M",
+                    "control": {
+                        "adapter": "ha_addon",
+                        "addon": "45df7312_zigbee2mqtt",
+                    },
+                    "primary": {"probe": probe},
+                    "secondary": {"probe": secondary_probe},
+                }],
+            }],
+        }
+
+    def active_controller(self, owner="primary"):
+        return {
+            "state": "PRIMARY_ACTIVE" if owner == "primary"
+            else "SECONDARY_ACTIVE",
+            "owner": owner,
+            "validation": "VALID",
+        }
+
+    def active_context(self, owner="primary", enabled=True):
+        return web.control_context(
+            self.control_config(enabled),
+            self.active_controller(owner),
+            {"owner": owner, "consistent": True, "fresh": True},
+        )
+
+    def check(self):
+        return self.control_config()["services"][0]["checks"][0]
+
+    def test_control_context_requires_enabled_config(self):
+        context = web.control_context(
+            self.control_config(False),
+            self.active_controller(),
+            {"owner": "primary", "consistent": True, "fresh": True},
+        )
+
+        self.assertFalse(context["enabled"])
+        self.assertFalse(context["active"])
+        self.assertIn("disabled", context["reason"])
+
+    def test_control_context_requires_an_active_controller_state(self):
+        controller = self.active_controller()
+        controller["state"] = "FAILOVER_PENDING"
+
+        context = web.control_context(
+            self.control_config(),
+            controller,
+            {"owner": "primary", "consistent": True, "fresh": True},
+        )
+
+        self.assertFalse(context["active"])
+        self.assertIn("FAILOVER_PENDING", context["reason"])
+
+    def test_control_context_refuses_a_radio_owner_mismatch(self):
+        context = web.control_context(
+            self.control_config(),
+            self.active_controller(),
+            {"owner": "secondary", "consistent": True, "fresh": True},
+        )
+
+        self.assertFalse(context["active"])
+        self.assertIn("secondary", context["reason"])
+
+    def test_check_control_offers_stop_for_a_running_app(self):
+        state = web.check_control(
+            self.check(), "primary", True, self.active_context()
+        )
+
+        self.assertEqual(state["action"], "stop")
+        self.assertTrue(state["enabled"])
+
+    def test_check_control_offers_start_for_a_stopped_app(self):
+        state = web.check_control(
+            self.check(), "primary", False, self.active_context()
+        )
+
+        self.assertEqual(state["action"], "start")
+        self.assertTrue(state["enabled"])
+
+    def test_check_control_is_disabled_on_the_standby_side(self):
+        state = web.check_control(
+            self.check(), "secondary", True, self.active_context()
+        )
+
+        self.assertFalse(state["enabled"])
+        self.assertIn("active", state["reason"])
+
+    def test_check_control_is_disabled_when_the_app_state_is_unknown(self):
+        state = web.check_control(
+            self.check(), "primary", None, self.active_context()
+        )
+
+        self.assertFalse(state["enabled"])
+        self.assertIn("unknown", state["reason"])
+
+    def test_control_status_hides_the_token_when_disabled(self):
+        context = web.control_context(
+            self.control_config(False), self.active_controller()
+        )
+
+        payload = web.control_status(context)
+
+        self.assertNotIn("token", payload)
+        self.assertFalse(payload["enabled"])
+
+    def test_control_status_includes_the_token_when_enabled(self):
+        payload = web.control_status(self.active_context())
+
+        self.assertEqual(payload["token"], web.CONTROL_TOKEN)
+        self.assertTrue(payload["active"])
+
+    def test_build_service_rows_exposes_control_state(self):
+        services = self.control_config()["services"]
+        results = {
+            "check:home_assistant:primary:zigbee2mqtt": True,
+            "check:home_assistant:secondary:zigbee2mqtt": True,
+        }
+
+        rows = web.build_service_rows(
+            services, results, {}, self.active_context()
+        )
+
+        control = rows[0]["primary"]["checks"][0]["control"]
+        self.assertTrue(control["enabled"])
+        self.assertEqual(control["action"], "stop")
+        self.assertEqual(control["service"], "home_assistant")
+
+        standby = rows[0]["secondary"]["checks"][0]["control"]
+        self.assertFalse(standby["enabled"])
+
+    def test_perform_control_refuses_when_controls_are_disabled(self):
+        status, payload = web.perform_control(
+            self.control_config(False),
+            {"check": "zigbee2mqtt", "action": "start"},
+            "192.0.2.9",
+            self.active_controller(),
+        )
+
+        self.assertEqual(status, 403)
+        self.assertFalse(payload["ok"])
+
+    def test_perform_control_refuses_an_unknown_app_state(self):
+        with patch.object(web, "probe_value", return_value=None):
+            status, payload = web.perform_control(
+                self.control_config(),
+                {
+                    "service": "home_assistant",
+                    "check": "zigbee2mqtt",
+                    "action": "start",
+                },
+                "192.0.2.9",
+                self.active_controller(),
+            )
+
+        self.assertEqual(status, 409)
+        self.assertIn("unknown", payload["error"])
+
+    def test_perform_control_calls_the_ha_addon_service(self):
+        audit = []
+        with patch.object(
+            web, "probe_value", return_value=False
+        ), patch.object(
+            web, "read_token", return_value="secret"
+        ), patch.object(
+            web, "ha_service_call", return_value=(True, "accepted")
+        ) as caller, patch.object(
+            web, "append_control_audit", side_effect=audit.append
+        ):
+            status, payload = web.perform_control(
+                self.control_config(),
+                {
+                    "service": "home_assistant",
+                    "check": "zigbee2mqtt",
+                    "action": "start",
+                },
+                "192.0.2.9",
+                self.active_controller(),
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["result"], "started")
+        caller.assert_called_once_with(
+            "192.0.2.24",
+            8123,
+            "secret",
+            "hassio",
+            "addon_start",
+            {"addon": "45df7312_zigbee2mqtt"},
+        )
+        self.assertEqual(audit[0]["result"], "success")
+
+    def test_perform_control_reports_an_already_running_app(self):
+        with patch.object(
+            web, "probe_value", return_value=True
+        ), patch.object(web, "ha_service_call") as caller:
+            status, payload = web.perform_control(
+                self.control_config(),
+                {
+                    "service": "home_assistant",
+                    "check": "zigbee2mqtt",
+                    "action": "start",
+                },
+                "192.0.2.9",
+                self.active_controller(),
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["result"], "already_running")
+        caller.assert_not_called()
+
+    def test_perform_control_rejects_a_non_controllable_check(self):
+        config = self.control_config()
+        config["services"][0]["checks"][0].pop("control")
+
+        status, payload = web.perform_control(
+            config,
+            {"check": "zigbee2mqtt", "action": "start"},
+            "192.0.2.9",
+            self.active_controller(),
+        )
+
+        self.assertEqual(status, 404)
+        self.assertFalse(payload["ok"])
+
+    def test_ha_service_call_posts_to_the_addon_endpoint(self):
+        captured = {}
+
+        class Response:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def fake_urlopen(request, timeout):
+            captured["request"] = request
+            captured["timeout"] = timeout
+            return Response()
+
+        with patch.object(web.urllib.request, "urlopen", fake_urlopen):
+            ok, detail = web.ha_service_call(
+                "192.0.2.24",
+                8123,
+                "secret",
+                "hassio",
+                "addon_start",
+                {"addon": "45df7312_zigbee2mqtt"},
+            )
+
+        self.assertTrue(ok)
+        self.assertEqual(detail, "Home Assistant accepted addon_start.")
+        request = captured["request"]
+        self.assertEqual(
+            request.full_url,
+            "http://192.0.2.24:8123/api/services/hassio/addon_start",
+        )
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(
+            request.get_header("Authorization"), "Bearer secret"
+        )
+        self.assertEqual(
+            json.loads(request.data),
+            {"addon": "45df7312_zigbee2mqtt"},
+        )
+
+    def test_ha_service_call_reports_an_unauthorised_token(self):
+        error = web.urllib.error.HTTPError(
+            "http://192.0.2.24:8123/api/services/hassio/addon_start",
+            401,
+            "Unauthorized",
+            {},
+            io.BytesIO(b""),
+        )
+
+        with patch.object(
+            web.urllib.request, "urlopen", side_effect=error
+        ):
+            ok, detail = web.ha_service_call(
+                "192.0.2.24",
+                8123,
+                "secret",
+                "hassio",
+                "addon_start",
+                {"addon": "45df7312_zigbee2mqtt"},
+            )
+
+        self.assertFalse(ok)
+        self.assertIn("401", detail)
+
+
+class ControlHandlerTests(unittest.TestCase):
+
+    class FakeHandler:
+        def __init__(self, headers, body=b"{}"):
+            self.headers = headers
+            self.rfile = io.BytesIO(body)
+            self.client_address = ("192.0.2.9", 1234)
+            self.response = None
+
+        def send_json(self, status, payload):
+            self.response = (status, payload)
+
+    def headers(self, **overrides):
+        headers = {
+            "Origin": "http://192.0.2.12:8080",
+            "Host": "192.0.2.12:8080",
+            "X-HA-Control-Token": web.CONTROL_TOKEN,
+            "Content-Type": "application/json",
+            "Content-Length": "2",
+        }
+        headers.update(overrides)
+        return headers
+
+    def test_handler_rejects_a_cross_origin_request(self):
+        handler = self.FakeHandler(
+            self.headers(Origin="http://attacker.example")
+        )
+
+        web.Handler.handle_control(handler)
+
+        self.assertEqual(handler.response[0], 403)
+        self.assertIn("Cross-origin", handler.response[1]["error"])
+
+    def test_handler_rejects_a_missing_control_token(self):
+        handler = self.FakeHandler(
+            self.headers(**{"X-HA-Control-Token": "wrong"})
+        )
+
+        web.Handler.handle_control(handler)
+
+        self.assertEqual(handler.response[0], 403)
+        self.assertIn("token", handler.response[1]["error"])
+
+    def test_handler_rejects_non_json_requests(self):
+        handler = self.FakeHandler(
+            self.headers(**{"Content-Type": "text/plain"})
+        )
+
+        web.Handler.handle_control(handler)
+
+        self.assertEqual(handler.response[0], 415)
+
+    def test_handler_passes_a_valid_request_to_the_controller(self):
+        handler = self.FakeHandler(self.headers())
+        with patch.object(
+            web, "read_config", return_value={}
+        ), patch.object(
+            web, "perform_control", return_value=(200, {"ok": True})
+        ) as control:
+            web.Handler.handle_control(handler)
+
+        self.assertEqual(handler.response, (200, {"ok": True}))
+        control.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -213,6 +213,10 @@ class DefinitionsTests(unittest.TestCase):
             values["ha.token_file"], "/etc/ha-ha/ha_token"
         )
         self.assertEqual(
+            values["ha.control_token_file"], "/etc/ha-ha/ha_token"
+        )
+        self.assertFalse(values["ha.controls_enabled"])
+        self.assertEqual(
             values["ha.zigbee2mqtt_entity"],
             "binary_sensor.zigbee2mqtt_running",
         )
@@ -220,10 +224,37 @@ class DefinitionsTests(unittest.TestCase):
             values["ha.otbr_entity"],
             "binary_sensor.openthread_border_router_running",
         )
+        self.assertEqual(
+            values["ha.zigbee2mqtt_addon"], "45df7312_zigbee2mqtt"
+        )
+        self.assertEqual(
+            values["ha.otbr_addon"], "core_openthread_border_router"
+        )
 
     def test_ha_token_file_must_be_absolute(self):
         definitions = self.valid_definitions()
         definitions["ha"]["token_file"] = "relative/token"
+
+        with self.assertRaises(ValueError):
+            generate.validate(definitions)
+
+    def test_ha_control_token_file_must_be_absolute(self):
+        definitions = self.valid_definitions()
+        definitions["ha"]["control_token_file"] = "relative/token"
+
+        with self.assertRaises(ValueError):
+            generate.validate(definitions)
+
+    def test_ha_controls_enabled_must_be_boolean(self):
+        definitions = self.valid_definitions()
+        definitions["ha"]["controls_enabled"] = "yes"
+
+        with self.assertRaises(ValueError):
+            generate.validate(definitions)
+
+    def test_ha_addon_slugs_are_validated(self):
+        definitions = self.valid_definitions()
+        definitions["ha"]["zigbee2mqtt_addon"] = "not a slug"
 
         with self.assertRaises(ValueError):
             generate.validate(definitions)
@@ -295,8 +326,26 @@ class DefinitionsTests(unittest.TestCase):
             rendered["ha"]["token_file"], "/etc/ha-ha/ha_token"
         )
         self.assertEqual(
+            rendered["ha"]["control_token_file"], "/etc/ha-ha/ha_token"
+        )
+        self.assertFalse(rendered["ha"]["controls_enabled"])
+        self.assertEqual(
             [check["id"] for check in rendered["services"][2]["checks"]],
             ["zigbee2mqtt", "otbr"],
+        )
+        self.assertEqual(
+            rendered["services"][2]["checks"][0]["control"],
+            {
+                "adapter": "ha_addon",
+                "addon": "45df7312_zigbee2mqtt",
+            },
+        )
+        self.assertEqual(
+            rendered["services"][2]["checks"][1]["control"],
+            {
+                "adapter": "ha_addon",
+                "addon": "core_openthread_border_router",
+            },
         )
         self.assertEqual(
             rendered["services"][2]["checks"][0]["primary"]["probe"],

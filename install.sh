@@ -119,6 +119,32 @@ if [ -n "$HA_TOKEN_FILE" ]; then
     fi
 fi
 
+HA_CONTROLS=$(python3 -c \
+    'import json,sys; print(json.load(open(sys.argv[1])).get("ha", {}).get("controls_enabled", False))' \
+    "$OUT/opt/ha-ha/config.json")
+HA_CONTROL_TOKEN_FILE=$(python3 -c \
+    'import json,sys; print(json.load(open(sys.argv[1])).get("ha", {}).get("control_token_file", ""))' \
+    "$OUT/opt/ha-ha/config.json")
+if [ "$HA_CONTROLS" = "True" ]; then
+    echo "    HA radio app controls are enabled"
+    echo "    The control token must belong to a Home Assistant admin user."
+    if [ -n "$HA_CONTROL_TOKEN_FILE" ] \
+        && [ "$HA_CONTROL_TOKEN_FILE" != "$HA_TOKEN_FILE" ]; then
+        if [ ! -f "$HA_CONTROL_TOKEN_FILE" ]; then
+            echo "WARNING: HA control token not found at $HA_CONTROL_TOKEN_FILE" >&2
+            echo "         App start and stop will fail until it is installed." >&2
+        elif command -v runuser >/dev/null 2>&1 \
+            && ! runuser -u ha-monitor -- test -r "$HA_CONTROL_TOKEN_FILE" 2>/dev/null; then
+            echo "WARNING: $HA_CONTROL_TOKEN_FILE is not readable by ha-monitor" >&2
+            echo "         Install it as root:ha-monitor with mode 0640." >&2
+        else
+            echo "    $HA_CONTROL_TOKEN_FILE is present"
+        fi
+    fi
+else
+    echo "    HA radio app controls are disabled"
+fi
+
 echo "==> Installing radio ownership configuration and scripts"
 install -d -m 0755 /opt/radio-ownership
 install -o root -g root -m 0644 \
