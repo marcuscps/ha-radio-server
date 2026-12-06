@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 6 December 2026
+Last updated: 7 December 2026
 
 This document distinguishes observed facts from planned work. It is not evidence that untested failover behaviour works.
 

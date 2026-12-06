@@ -1,6 +1,6 @@
 {
   "host": "proxmox",
-  "listen": "192.0.2.20",
+  "listen": "0.0.0.0",
   "port": 8099,
   "targets": {
     "inadyn-primary": {

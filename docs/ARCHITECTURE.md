@@ -359,7 +359,7 @@ The dashboard runs as `ha-ha-web.service`:
 - Dashboard firewall source: rendered from `config/templates/ha-ha/ha-dashboard.nft`; installed as `/etc/ha-dashboard.nft`.
 - The firewall allows loopback, the sources in `endpoints.dashboard_clients` (which defaults to the two NPM addresses), and always the VPN client network `192.168.3.0/24`. Set `dashboard_clients` in `DEFS.json` to allow additional direct management access; the VPN network is appended by the generator and cannot be removed.
 - The page loads only same-origin HTML, CSS and ES modules. The Content-Security-Policy disallows inline scripts and styles.
-- `POST` is rejected with HTTP 405; the service cannot switch or control infrastructure.
+- `POST` is rejected with HTTP 405 except for `POST /api/control`, which is available only when `ha.controls_enabled` is true. That endpoint can start or stop the configured HA radio apps on the active side and cannot switch hosts, failover, or change radio ownership.
 
 On the radio server, `sudo ./install.sh` renders configuration from `config/DEFS.json`, installs the dashboard, monitor, generated configuration, radio scripts and systemd units, and restarts only the HA dashboard services. It installs radio-side files without activating them: it never restarts ser2net or radio-guard and never runs `radio-guard-init`, because that resets the recorded radio owner.
 

@@ -56,6 +56,8 @@ The generated HA monitor configuration contains a `services` list. A service may
 
 The `agent` probe queries a read-only agent on Proxmox or the NAS. Install it on those hosts with `scripts/agent/install-agent.sh --config FILE`, using `config/agent/proxmox.example.json` or `config/agent/nas.example.json` as a starting point. Restrict the agent port to the Pi's address with the host firewall. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the agent's target types and security model.
 
+The dashboard is read-only by default. Setting `ha.controls_enabled` to `true` turns the Zigbee2MQTT and OTBR pills on the active HA side into confirmed start/stop controls. The control token must belong to a Home Assistant admin user, and every action is audited. This does not enable host switching, failover, or radio ownership changes.
+
 The local definitions file and generated output are excluded from Git.
 
 ## Important safety rules
