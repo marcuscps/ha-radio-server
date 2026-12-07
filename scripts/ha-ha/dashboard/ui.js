@@ -31,6 +31,12 @@ function factList(container, entries) {
   }
 }
 
+function formatTimestamp(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+}
+
 function setControlMessage(text, isError = false) {
   const region = document.getElementById("control-message");
   if (!region) return;
@@ -361,10 +367,32 @@ export function renderStatus(data, refresh) {
 
   const ownership = document.getElementById("ownership");
   ownership.replaceChildren();
+
+  const controller = data.controller || {};
+  const ownershipInfo = data.ownership || {};
+  const controllerUpdated = formatTimestamp(
+    ownershipInfo.recorded_updated_at || controller.updated_at,
+  );
+  const ownershipChecked = formatTimestamp(ownershipInfo.radio_checked_at);
+  const effectiveOwner = ownershipInfo.effective_owner;
+  const ownerSource = ownershipInfo.source;
+
   factList(ownership, {
-    "Controller state": data.controller.state,
-    "Active owner": data.controller.owner,
-    "Last state update": data.controller.updated_at || "—",
+    "Controller state": controller.state,
+    "Active owner": {
+      text: effectiveOwner
+        ? `${effectiveOwner} (${ownerSource === "recorded" ? "recorded" : "observed"})`
+        : "UNKNOWN",
+      status: effectiveOwner ? "HEALTHY" : "UNKNOWN",
+    },
+    "Last state update": {
+      text: controllerUpdated || "never recorded",
+      status: "UNKNOWN",
+    },
+    "Last ownership check": {
+      text: ownershipChecked || "not available",
+      status: "UNKNOWN",
+    },
   });
 
   const monitorRow = element("div", "item");

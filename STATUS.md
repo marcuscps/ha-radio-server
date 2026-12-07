@@ -56,6 +56,7 @@ The standby HAOS host and the NPM, Home Assistant and Inadyn secondary sides are
 
 The dashboard also reports observed infrastructure ownership:
 
+- The top Ownership panel shows the controller's state, the effective owner and whether it is `recorded` or `observed`, the last controller update and the last radio check. When the controller has no owner, the effective owner is inferred from the HA VIP and radio status only when both agree.
 - Home Assistant shows Zigbee2MQTT and OTBR app checks as pills on the HA row. A running HA with either app stopped is `DEGRADED`, not `HEALTHY`, and the Host summary inherits that state.
 - When `ha.controls_enabled` is `true`, the pills on the active HA side become start/stop buttons. A dialog shows the current state and one action button: Stop while running, Start while stopped. Stopping an app requires typing its name. Actions are limited to the active side, require a fresh radio owner that agrees with the HA VIP owner, and are written to `/var/lib/ha-resilience/control-audit.jsonl`. Host switching, failover and radio ownership changes remain unavailable.
 - HA and NPM VIP ownership is inferred from ARP/neighbour MAC comparison, not from a control path. It reports the detected side and MAC, and flags a side that disagrees with the recorded owner.

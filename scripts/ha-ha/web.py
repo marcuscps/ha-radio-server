@@ -202,13 +202,19 @@ def radio_status_fresh(data):
 
 def radio_control_state():
     """Return the recorded radio owner only when the collector is fresh."""
+    missing = {
+        "owner": None,
+        "consistent": None,
+        "fresh": False,
+        "checked_at": None,
+    }
     try:
         data = json.loads(RADIO_STATUS.read_text())
     except (OSError, json.JSONDecodeError):
-        return {"owner": None, "consistent": None, "fresh": False}
+        return missing
 
     if not isinstance(data, dict) or data.get("error"):
-        return {"owner": None, "consistent": None, "fresh": False}
+        return missing
 
     owner = data.get("recorded_owner")
     if owner not in {"primary", "secondary"}:
@@ -218,6 +224,59 @@ def radio_control_state():
         "owner": owner,
         "consistent": data.get("owner_consistent"),
         "fresh": radio_status_fresh(data),
+        "checked_at": data.get("checked_at"),
+    }
+
+
+def ownership_owner(controller_data, observed_owner, radio_state):
+    """Return (owner, source) for display, mirroring the control gate."""
+    validation = controller_data.get("validation")
+    state = controller_data.get("state")
+    recorded = controller_data.get("owner")
+
+    if (
+        validation == "VALID"
+        and state in ACTIVE_CONTROLLER_STATES
+        and recorded in {"primary", "secondary"}
+    ):
+        return recorded, "recorded"
+
+    if (
+        validation in {"VALID", "NOT INITIALISED"}
+        and state in {"NOT INITIALISED", "UNKNOWN"}
+        and observed_owner in {"primary", "secondary"}
+        and bool(radio_state.get("fresh"))
+        and radio_state.get("consistent") is not False
+        and radio_state.get("owner") == observed_owner
+    ):
+        return observed_owner, "observed"
+
+    return None, None
+
+
+def ownership_summary(controller_data, observed_owner, radio_state):
+    """Describe recorded and observed ownership for the top panel."""
+    recorded = controller_data.get("owner")
+    if recorded not in {"primary", "secondary"}:
+        recorded = None
+
+    fresh = bool(radio_state.get("fresh"))
+    owner, source = ownership_owner(
+        controller_data, observed_owner, radio_state
+    )
+
+    return {
+        "recorded_owner": recorded,
+        "recorded_updated_at": controller_data.get("updated_at"),
+        "observed_ha_owner": observed_owner,
+        "radio_owner": radio_state.get("owner"),
+        "radio_checked_at": (
+            radio_state.get("checked_at") if fresh else None
+        ),
+        "radio_fresh": fresh,
+        "radio_consistent": radio_state.get("consistent"),
+        "effective_owner": owner,
+        "source": source,
     }
 
 
@@ -1385,8 +1444,12 @@ def collect_status():
     observed_owner = (
         ha_vip.get("owner") if isinstance(ha_vip, dict) else None
     )
+    radio_state = radio_control_state()
     control = control_context(
-        config, controller_data, observed_owner=observed_owner
+        config,
+        controller_data,
+        radio_state=radio_state,
+        observed_owner=observed_owner,
     )
 
     infrastructure = {
@@ -1428,6 +1491,9 @@ def collect_status():
         ],
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "controller": controller_data,
+        "ownership": ownership_summary(
+            controller_data, observed_owner, radio_state
+        ),
         "monitor": monitor_status(),
         "infrastructure": infrastructure,
         "events": events,

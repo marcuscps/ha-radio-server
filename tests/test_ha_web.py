@@ -1065,6 +1065,104 @@ class DashboardTests(unittest.TestCase):
             {"text": "error", "status": "UNKNOWN"},
         )
 
+    def test_radio_control_state_includes_the_check_time(self):
+        checked = datetime.now(timezone.utc).isoformat()
+        self.write_radio_status({
+            "recorded_owner": "primary",
+            "owner_consistent": True,
+            "checked_at": checked,
+        })
+
+        state = web.radio_control_state()
+
+        self.assertTrue(state["fresh"])
+        self.assertEqual(state["owner"], "primary")
+        self.assertEqual(state["checked_at"], checked)
+
+    def test_ownership_summary_prefers_the_recorded_owner(self):
+        summary = web.ownership_summary(
+            {
+                "state": "PRIMARY_ACTIVE",
+                "owner": "primary",
+                "updated_at": "2026-12-07T10:00:00+00:00",
+                "validation": "VALID",
+            },
+            "secondary",
+            {
+                "owner": "secondary",
+                "consistent": True,
+                "fresh": True,
+                "checked_at": "2026-12-07T10:00:05+00:00",
+            },
+        )
+
+        self.assertEqual(summary["effective_owner"], "primary")
+        self.assertEqual(summary["source"], "recorded")
+        self.assertEqual(summary["recorded_owner"], "primary")
+
+    def test_ownership_summary_infers_an_observed_owner(self):
+        summary = web.ownership_summary(
+            {
+                "state": "NOT INITIALISED",
+                "owner": "UNKNOWN",
+                "updated_at": None,
+                "validation": "NOT INITIALISED",
+            },
+            "primary",
+            {
+                "owner": "primary",
+                "consistent": True,
+                "fresh": True,
+                "checked_at": "2026-12-07T10:00:05+00:00",
+            },
+        )
+
+        self.assertEqual(summary["effective_owner"], "primary")
+        self.assertEqual(summary["source"], "observed")
+        self.assertEqual(
+            summary["radio_checked_at"], "2026-12-07T10:00:05+00:00"
+        )
+
+    def test_ownership_summary_refuses_an_observed_owner_that_disagrees(self):
+        summary = web.ownership_summary(
+            {
+                "state": "NOT INITIALISED",
+                "owner": "UNKNOWN",
+                "updated_at": None,
+                "validation": "NOT INITIALISED",
+            },
+            "primary",
+            {
+                "owner": "secondary",
+                "consistent": True,
+                "fresh": True,
+                "checked_at": "2026-12-07T10:00:05+00:00",
+            },
+        )
+
+        self.assertIsNone(summary["effective_owner"])
+        self.assertIsNone(summary["source"])
+
+    def test_ownership_summary_refuses_a_stale_observed_owner(self):
+        summary = web.ownership_summary(
+            {
+                "state": "NOT INITIALISED",
+                "owner": "UNKNOWN",
+                "updated_at": None,
+                "validation": "NOT INITIALISED",
+            },
+            "primary",
+            {
+                "owner": "primary",
+                "consistent": True,
+                "fresh": False,
+                "checked_at": "2026-12-07T10:00:05+00:00",
+            },
+        )
+
+        self.assertIsNone(summary["effective_owner"])
+        self.assertIsNone(summary["radio_checked_at"])
+
     def test_radio_status_collector_files_exist(self):
         root = MODULE.parents[2]
         self.assertTrue(

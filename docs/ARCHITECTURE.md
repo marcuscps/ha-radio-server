@@ -334,6 +334,15 @@ This is an inference, not proof of exclusivity. It assumes the VIP uses the owni
 
 The dashboard reports the recorded owner and firewall owner IPs. A recorded owner that disagrees with the firewall is `UNHEALTHY`; collector errors or a status file older than 60 seconds are `UNKNOWN`. The collector only calls the existing read-only `status` command; it never acquires, releases or takes over ownership.
 
+**Ownership panel.** The top panel separates recorded from observed ownership.
+
+- `Controller state` is the controller's validated state.
+- `Active owner` is labelled `recorded` when the controller has an active recorded owner. When the controller has no owner (`NOT INITIALISED` or `UNKNOWN`), the owner is inferred from the HA VIP and radio status and labelled `observed`, but only when the radio collector is fresh, consistent and records the same side. Otherwise it stays `UNKNOWN`.
+- `Last state update` is the controller's `updated_at`, or `never recorded`.
+- `Last ownership check` is the radio collector's `checked_at`, or `not available`.
+
+The panel explains the provenance so an observed owner is never presented as a controller decision. It does not initialise or mutate controller state.
+
 `install.sh` creates `/var/lib/ha-resilience` owned by `ha-monitor` so the monitor can keep writing controller state, while the root collector writes the status file alongside it.
 
 ### Deployment
