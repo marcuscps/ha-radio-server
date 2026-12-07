@@ -40,37 +40,190 @@ function setControlMessage(text, isError = false) {
     : "control-message muted";
 }
 
-async function requestToggle(button, check, side, control, refresh) {
-  const verb = control.action === "start" ? "Start" : "Stop";
-  const warning = control.action === "stop"
-    ? " This will disconnect Zigbee or Thread devices until it is started again."
-    : "";
-  const confirmed = window.confirm(
-    `${verb} ${check.label} on the ${side.label} Home Assistant?${warning}`,
-  );
-  if (!confirmed) return;
+let controlDialog = null;
+let controlDialogState = null;
+let controlDialogBusy = false;
 
-  const original = button.textContent;
-  button.disabled = true;
-  button.textContent = `${check.label}…`;
-  setControlMessage(`${verb} requested for ${check.label} on ${side.label}…`);
+function ensureControlDialog() {
+  if (controlDialog) return controlDialog;
+
+  const dialog = document.getElementById("control-dialog");
+  if (!dialog) return null;
+
+  controlDialog = {
+    dialog,
+    form: document.getElementById("control-form"),
+    title: document.getElementById("control-dialog-title"),
+    description: document.getElementById("control-dialog-description"),
+    current: document.getElementById("control-dialog-current"),
+    toggle: document.getElementById("control-dialog-toggle"),
+    target: document.getElementById("control-dialog-target"),
+    warning: document.getElementById("control-dialog-warning"),
+    confirmLabel: document.getElementById("control-confirm-label"),
+    confirmName: document.getElementById("control-confirm-name"),
+    confirmInput: document.getElementById("control-confirm-input"),
+    error: document.getElementById("control-dialog-error"),
+    submit: document.getElementById("control-submit"),
+    cancel: document.getElementById("control-cancel"),
+  };
+
+  controlDialog.form.addEventListener("submit", submitControlDialog);
+  controlDialog.toggle.addEventListener("change", updateControlDialog);
+  controlDialog.confirmInput.addEventListener("input", updateControlDialog);
+  controlDialog.cancel.addEventListener("click", () => {
+    if (!controlDialogBusy) controlDialog.dialog.close();
+  });
+  controlDialog.dialog.addEventListener("cancel", (event) => {
+    if (controlDialogBusy) event.preventDefault();
+  });
+  controlDialog.dialog.addEventListener("close", resetControlDialog);
+  controlDialog.dialog.addEventListener("click", (event) => {
+    if (event.target === controlDialog.dialog && !controlDialogBusy) {
+      controlDialog.dialog.close();
+    }
+  });
+
+  return controlDialog;
+}
+
+function resetControlDialog() {
+  controlDialogState = null;
+  controlDialogBusy = false;
+  if (!controlDialog) return;
+  controlDialog.form.reset();
+  controlDialog.confirmInput.value = "";
+  controlDialog.confirmInput.disabled = false;
+  controlDialog.toggle.disabled = false;
+  controlDialog.cancel.disabled = false;
+  controlDialog.confirmLabel.hidden = true;
+  controlDialog.error.textContent = "";
+  controlDialog.warning.textContent = "";
+  controlDialog.submit.disabled = true;
+  controlDialog.submit.textContent = "Confirm";
+  controlDialog.submit.classList.remove("primary", "danger");
+}
+
+function updateControlDialog() {
+  const refs = ensureControlDialog();
+  const state = controlDialogState;
+  if (!refs || !state) return;
+
+  const targetRunning = refs.toggle.checked;
+  const changed = targetRunning !== state.running;
+  const action = targetRunning ? "start" : "stop";
+  const requireTyping = changed && action === "stop";
+
+  refs.target.textContent = targetRunning ? "Running" : "Stopped";
+  refs.confirmLabel.hidden = !requireTyping;
+  refs.confirmName.textContent = state.confirmName;
+
+  if (!changed) {
+    refs.warning.textContent = "No change from the current state.";
+  } else if (action === "stop") {
+    refs.warning.textContent =
+      `Stopping ${state.confirmName} will disconnect devices until it is started again.`;
+  } else {
+    refs.warning.textContent =
+      `Starting ${state.confirmName} will reconnect devices if the radio is available.`;
+  }
+
+  const typed = refs.confirmInput.value.trim().toLowerCase()
+    === state.confirmName.toLowerCase();
+  refs.submit.disabled = controlDialogBusy
+    || !changed
+    || (requireTyping && !typed);
+  refs.submit.textContent = changed
+    ? `${action === "start" ? "Start" : "Stop"} ${state.confirmName}`
+    : "No change";
+  refs.submit.classList.toggle("danger", changed && action === "stop");
+  refs.submit.classList.toggle("primary", changed && action === "start");
+}
+
+function openControlDialog(check, side, control, refresh) {
+  const refs = ensureControlDialog();
+  if (!refs) {
+    setControlMessage("The control dialog is unavailable.", true);
+    return;
+  }
+  if (refs.dialog.open) return;
+
+  const running = control.action === "stop";
+  controlDialogState = {
+    check,
+    side,
+    control,
+    refresh,
+    running,
+    confirmName: control.confirm_name || check.label,
+  };
+  controlDialogBusy = false;
+
+  refs.title.textContent = `Control ${controlDialogState.confirmName}`;
+  refs.description.textContent =
+    `${side.label} Home Assistant · ${check.label}`;
+  refs.current.textContent = running ? "Running" : "Stopped";
+  refs.current.className = running ? "HEALTHY" : "UNKNOWN";
+  refs.toggle.checked = running;
+  refs.toggle.disabled = false;
+  refs.confirmInput.value = "";
+  refs.confirmInput.disabled = false;
+  refs.cancel.disabled = false;
+  refs.error.textContent = "";
+  refs.submit.classList.remove("primary", "danger");
+
+  refs.dialog.showModal();
+  updateControlDialog();
+  refs.toggle.focus();
+}
+
+async function submitControlDialog(event) {
+  event.preventDefault();
+  const refs = ensureControlDialog();
+  const state = controlDialogState;
+  if (!refs || !state || controlDialogBusy) return;
+
+  const targetRunning = refs.toggle.checked;
+  const changed = targetRunning !== state.running;
+  if (!changed) return;
+
+  const action = targetRunning ? "start" : "stop";
+  const typed = refs.confirmInput.value.trim().toLowerCase()
+    === state.confirmName.toLowerCase();
+  if (action === "stop" && !typed) {
+    refs.error.textContent = `Type ${state.confirmName} to confirm.`;
+    return;
+  }
+
+  controlDialogBusy = true;
+  refs.toggle.disabled = true;
+  refs.confirmInput.disabled = true;
+  refs.cancel.disabled = true;
+  refs.error.textContent = "";
+  refs.submit.disabled = true;
+  refs.submit.textContent = "Requesting…";
 
   try {
     const result = await postControl({
-      service: control.service || "home_assistant",
-      check: check.id,
-      action: control.action,
+      service: state.control.service || "home_assistant",
+      check: state.check.id,
+      action,
       token: controlToken,
     });
+    let verb = action === "start" ? "Started" : "Stopped";
+    if (result.result === "already_running") verb = "Already running";
+    if (result.result === "already_stopped") verb = "Already stopped";
     setControlMessage(
-      result.message || `${verb} ${check.label}: ${result.result}.`,
+      result.message || `${verb} ${state.confirmName}.`,
     );
-    if (typeof refresh === "function") refresh();
+    refs.dialog.close();
+    if (typeof state.refresh === "function") state.refresh();
   } catch (error) {
-    setControlMessage(`${verb} ${check.label} failed: ${error.message}`, true);
-  } finally {
-    button.disabled = false;
-    button.textContent = original;
+    controlDialogBusy = false;
+    refs.toggle.disabled = false;
+    refs.confirmInput.disabled = false;
+    refs.cancel.disabled = false;
+    refs.error.textContent = error.message;
+    updateControlDialog();
   }
 }
 
@@ -89,7 +242,7 @@ function checkPills(checks, side, refresh) {
         `${check.label}: ${check.health}. ${control.action === "start" ? "Start" : "Stop"} ${check.label} on ${side.label}.`,
       );
       button.addEventListener("click", () => {
-        requestToggle(button, check, side, control, refresh);
+        openControlDialog(check, side, control, refresh);
       });
       pills.append(button);
       continue;

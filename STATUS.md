@@ -57,6 +57,7 @@ The standby HAOS host and the NPM, Home Assistant and Inadyn secondary sides are
 The dashboard also reports observed infrastructure ownership:
 
 - Home Assistant shows Zigbee2MQTT and OTBR app checks as pills on the HA row. A running HA with either app stopped is `DEGRADED`, not `HEALTHY`, and the Host summary inherits that state.
+- When `ha.controls_enabled` is `true`, the pills on the active HA side become start/stop buttons. A dialog shows the current state and a target-state switch, and stopping an app requires typing its name. Actions are limited to the active side, require a fresh radio owner that agrees with the HA VIP owner, and are written to `/var/lib/ha-resilience/control-audit.jsonl`. Host switching, failover and radio ownership changes remain unavailable.
 - HA and NPM VIP ownership is inferred from ARP/neighbour MAC comparison, not from a control path. It reports the detected side and MAC, and flags a side that disagrees with the recorded owner.
 - Radio ownership is published by the root `ha-radio-status.timer`, which runs `radio-ownerctl status --json` every 10 seconds and writes `/var/lib/ha-resilience/radio-status.json` for the unprivileged dashboard.
 - Neither path can acquire, release or transfer ownership.
@@ -136,8 +137,9 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [x] Observation-only HA health monitor.
 - [x] Generic HTTP, TCP and DNS service probes.
 - [x] Home Assistant Zigbee2MQTT and OTBR app checks with a `DEGRADED` health state.
+- [x] Confirmed active-side Zigbee2MQTT and OTBR start/stop controls, disabled by default and audited.
 - [x] Read-only host probe agent for Proxmox and NAS container, LXC, systemd, process and ping state.
-- [x] Static dashboard assets with a read-only service health and ownership view.
+- [x] Static dashboard assets with a service health and ownership view, read-only unless controls are enabled.
 - [x] Read-only VIP ownership detection by ARP/neighbour MAC comparison.
 - [x] Read-only radio ownership status collector for the unprivileged dashboard.
 - [x] Single-instance service rows for non-redundant services such as Frigate.

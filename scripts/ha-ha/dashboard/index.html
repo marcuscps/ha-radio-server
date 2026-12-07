@@ -43,6 +43,33 @@
 <p id="refreshed" class="muted">Waiting for first update</p>
 </footer>
 </main>
+
+<dialog id="control-dialog" class="control-dialog" aria-labelledby="control-dialog-title" aria-describedby="control-dialog-description">
+<form id="control-form" class="control-dialog-form" novalidate>
+<h2 id="control-dialog-title">Control app</h2>
+<p id="control-dialog-description" class="muted"></p>
+<div class="control-dialog-current">
+<span>Current state</span>
+<strong id="control-dialog-current">—</strong>
+</div>
+<label class="control-switch">
+<input type="checkbox" id="control-dialog-toggle">
+<span class="control-switch-track"><span class="control-switch-thumb"></span></span>
+<span id="control-dialog-target">Running</span>
+</label>
+<p id="control-dialog-warning" class="control-warning"></p>
+<label class="control-confirm-label" id="control-confirm-label" hidden>
+Type <strong id="control-confirm-name"></strong> to confirm
+<input type="text" id="control-confirm-input" autocomplete="off" autocapitalize="off" spellcheck="false">
+</label>
+<p id="control-dialog-error" class="control-dialog-error" role="alert"></p>
+<div class="control-dialog-actions">
+<button type="button" id="control-cancel">Cancel</button>
+<button type="submit" id="control-submit" disabled>Confirm</button>
+</div>
+</form>
+</dialog>
+
 <script type="module" src="/app.js"></script>
 </body>
 </html>

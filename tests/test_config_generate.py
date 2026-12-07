@@ -338,6 +338,7 @@ class DefinitionsTests(unittest.TestCase):
             {
                 "adapter": "ha_addon",
                 "addon": "45df7312_zigbee2mqtt",
+                "confirm_name": "Zigbee2MQTT",
             },
         )
         self.assertEqual(
@@ -345,6 +346,7 @@ class DefinitionsTests(unittest.TestCase):
             {
                 "adapter": "ha_addon",
                 "addon": "core_openthread_border_router",
+                "confirm_name": "OTBR",
             },
         )
         self.assertEqual(

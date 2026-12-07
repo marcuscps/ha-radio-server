@@ -456,11 +456,19 @@ def check_control(check, side, value, context):
         return None
     if not context["enabled"]:
         return None
+
+    confirm_name = (
+        spec.get("confirm_name")
+        or check.get("label")
+        or check["id"]
+    )
+
     if not context["active"]:
         return {
             "enabled": False,
             "action": None,
             "reason": context["reason"] or "Controls are not available.",
+            "confirm_name": confirm_name,
         }
     if context["owner"] != side:
         return {
@@ -469,17 +477,20 @@ def check_control(check, side, value, context):
             "reason": (
                 "Only the active Home Assistant side can be controlled."
             ),
+            "confirm_name": confirm_name,
         }
     if value is None:
         return {
             "enabled": False,
             "action": None,
             "reason": "The current app state is unknown.",
+            "confirm_name": confirm_name,
         }
     return {
         "enabled": True,
         "action": "stop" if value else "start",
         "reason": None,
+        "confirm_name": confirm_name,
     }
 
 

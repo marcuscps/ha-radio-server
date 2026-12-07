@@ -106,7 +106,8 @@
           "label": "Z2M",
           "control": {
             "adapter": "ha_addon",
-            "addon": "{{ha.zigbee2mqtt_addon}}"
+            "addon": "{{ha.zigbee2mqtt_addon}}",
+            "confirm_name": "Zigbee2MQTT"
           },
           "primary": {
             "probe": {
@@ -132,7 +133,8 @@
           "label": "OTBR",
           "control": {
             "adapter": "ha_addon",
-            "addon": "{{ha.otbr_addon}}"
+            "addon": "{{ha.otbr_addon}}",
+            "confirm_name": "OTBR"
           },
           "primary": {
             "probe": {

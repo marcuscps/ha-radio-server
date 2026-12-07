@@ -1119,6 +1119,7 @@ class ControlTests(unittest.TestCase):
                     "control": {
                         "adapter": "ha_addon",
                         "addon": "45df7312_zigbee2mqtt",
+                        "confirm_name": "Zigbee2MQTT",
                     },
                     "primary": {"probe": probe},
                     "secondary": {"probe": secondary_probe},
@@ -1303,6 +1304,7 @@ class ControlTests(unittest.TestCase):
         self.assertTrue(control["enabled"])
         self.assertEqual(control["action"], "stop")
         self.assertEqual(control["service"], "home_assistant")
+        self.assertEqual(control["confirm_name"], "Zigbee2MQTT")
 
         standby = rows[0]["secondary"]["checks"][0]["control"]
         self.assertFalse(standby["enabled"])

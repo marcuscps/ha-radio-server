@@ -231,7 +231,7 @@ The token path is `ha.token_file` in the definitions (default `/etc/ha-ha/ha_tok
 
 #### HA radio app controls
 
-The dashboard is read-only unless `ha.controls_enabled` is explicitly set to `true`. When enabled, the `Z2M` and `OTBR` pills on the **active** Home Assistant side become buttons. Clicking one asks for confirmation, then the dashboard calls `hassio.addon_start` or `hassio.addon_stop` through the Home Assistant REST API with the add-on slug from `ha.zigbee2mqtt_addon` or `ha.otbr_addon`.
+The dashboard is read-only unless `ha.controls_enabled` is explicitly set to `true`. When enabled, the `Z2M` and `OTBR` pills on the **active** Home Assistant side become buttons. Clicking one opens a dialog with the current state and a target-state switch. The confirmation happens in the dialog; stopping an app additionally requires typing its name (`Zigbee2MQTT` or `OTBR`). The dashboard then calls `hassio.addon_start` or `hassio.addon_stop` through the Home Assistant REST API with the add-on slug from `ha.zigbee2mqtt_addon` or `ha.otbr_addon`.
 
 Controls are deliberately narrow:
 
