@@ -1161,7 +1161,10 @@ class DashboardTests(unittest.TestCase):
         )
 
         self.assertIsNone(summary["effective_owner"])
-        self.assertIsNone(summary["radio_checked_at"])
+        self.assertEqual(
+            summary["radio_checked_at"], "2026-12-07T10:00:05+00:00"
+        )
+        self.assertFalse(summary["radio_fresh"])
 
     def test_radio_status_collector_files_exist(self):
         root = MODULE.parents[2]

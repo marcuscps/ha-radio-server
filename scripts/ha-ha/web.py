@@ -270,9 +270,7 @@ def ownership_summary(controller_data, observed_owner, radio_state):
         "recorded_updated_at": controller_data.get("updated_at"),
         "observed_ha_owner": observed_owner,
         "radio_owner": radio_state.get("owner"),
-        "radio_checked_at": (
-            radio_state.get("checked_at") if fresh else None
-        ),
+        "radio_checked_at": radio_state.get("checked_at"),
         "radio_fresh": fresh,
         "radio_consistent": radio_state.get("consistent"),
         "effective_owner": owner,

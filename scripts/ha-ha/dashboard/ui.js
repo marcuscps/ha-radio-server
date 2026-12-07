@@ -390,7 +390,11 @@ export function renderStatus(data, refresh) {
       status: "UNKNOWN",
     },
     "Last ownership check": {
-      text: ownershipChecked || "not available",
+      text: ownershipChecked
+        ? (ownershipInfo.radio_fresh === false
+          ? `${ownershipChecked} (stale)`
+          : ownershipChecked)
+        : "not available",
       status: "UNKNOWN",
     },
   });
