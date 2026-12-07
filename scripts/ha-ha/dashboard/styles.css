@@ -350,66 +350,11 @@ footer {
   border-bottom: 1px solid #344454;
 }
 
-.control-switch {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 16px 0;
-  cursor: pointer;
-  user-select: none;
-}
-
-.control-switch input {
-  position: absolute;
-  opacity: 0;
-  width: 1px;
-  height: 1px;
-}
-
-.control-switch-track {
-  position: relative;
-  width: 46px;
-  height: 26px;
-  flex: 0 0 auto;
-  border-radius: 13px;
-  border: 1px solid #526170;
-  background: #101820;
-  transition: border-color .15s;
-}
-
-.control-switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: #687786;
-  transition: left .15s, background .15s;
-}
-
-.control-switch input:checked + .control-switch-track {
-  border-color: #36d995;
-}
-
-.control-switch input:checked + .control-switch-track .control-switch-thumb {
-  left: 22px;
-  background: #36d995;
-}
-
-.control-switch input:focus-visible + .control-switch-track {
-  outline: 2px solid #e8edf2;
-  outline-offset: 2px;
-}
-
-.control-switch input:disabled + .control-switch-track {
-  opacity: .6;
-}
-
 .control-warning {
   color: #f3c969;
   font-size: .9rem;
   min-height: 1.2em;
+  margin: 16px 0;
 }
 
 .control-confirm-label {
