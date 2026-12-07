@@ -154,6 +154,21 @@ def vip_owner(spec):
     return {"owner": matches.get(vip_mac), "mac": vip_mac}
 
 
+def observed_ha_owner(config):
+    """Return the HA VIP owner inferred from ARP, or None."""
+    vips = config.get("vips")
+    if not isinstance(vips, dict):
+        return None
+    spec = vips.get("ha")
+    if not isinstance(spec, dict):
+        return None
+    result = vip_owner(spec)
+    if not isinstance(result, dict):
+        return None
+    owner = result.get("owner")
+    return owner if owner in {"primary", "secondary"} else None
+
+
 def vip_fact(result, expected_owner=None):
     if not isinstance(result, dict):
         return {"text": "unreachable", "status": "UNKNOWN"}
@@ -310,17 +325,21 @@ def controls_enabled(config):
     return ha_settings(config).get("controls_enabled") is True
 
 
-def control_context(config, controller_data, radio_state=None):
+def control_context(
+    config, controller_data, radio_state=None, observed_owner=None
+):
     """Decide whether the active HA side may be controlled.
 
-    Controls require an explicitly enabled configuration, a valid active
-    controller state, a known owner and, when the radio collector is fresh,
-    a matching radio owner.
+    The controller's recorded owner is authoritative when it is valid and
+    active. If the controller has no owner yet, fall back to the observed HA
+    VIP owner only when a fresh radio collector agrees. Pending, fault and
+    invalid controller states are always refused.
     """
     context = {
         "enabled": controls_enabled(config),
         "active": False,
         "owner": None,
+        "source": None,
         "state": controller_data.get("state"),
         "reason": None,
     }
@@ -328,20 +347,65 @@ def control_context(config, controller_data, radio_state=None):
         context["reason"] = "Controls are disabled in the configuration."
         return context
 
-    if controller_data.get("validation") != "VALID":
-        context["reason"] = "Controller state is not valid."
-        return context
-
-    if context["state"] not in ACTIVE_CONTROLLER_STATES:
-        context["reason"] = (
-            f"Controller state is {context['state']}; "
-            "controls require an active owner."
-        )
-        return context
-
+    validation = controller_data.get("validation")
+    state = context["state"]
     owner = controller_data.get("owner")
-    if owner not in {"primary", "secondary"}:
-        context["reason"] = "The active Home Assistant owner is unknown."
+
+    if (
+        validation == "VALID"
+        and state in ACTIVE_CONTROLLER_STATES
+        and owner in {"primary", "secondary"}
+    ):
+        context["source"] = "controller"
+    elif (
+        validation in {"VALID", "NOT INITIALISED"}
+        and state in {"NOT INITIALISED", "UNKNOWN"}
+    ):
+        if observed_owner is None:
+            observed_owner = observed_ha_owner(config)
+        if observed_owner not in {"primary", "secondary"}:
+            context["reason"] = (
+                "The active Home Assistant owner is unknown; "
+                "the controller has no recorded owner and the HA VIP "
+                "owner could not be observed."
+            )
+            return context
+
+        if radio_state is None:
+            radio_state = radio_control_state()
+        if not radio_state["fresh"]:
+            context["reason"] = (
+                "Radio ownership is not fresh; refusing to infer the "
+                "active Home Assistant side."
+            )
+            return context
+        if radio_state["consistent"] is False:
+            context["reason"] = (
+                "Radio ownership is inconsistent; refusing to control apps."
+            )
+            return context
+        if radio_state["owner"] != observed_owner:
+            context["reason"] = (
+                f"HA VIP ownership is observed as {observed_owner}, "
+                f"but radio ownership is recorded as "
+                f"{radio_state['owner'] or 'none'}."
+            )
+            return context
+
+        owner = observed_owner
+        context["source"] = "observed"
+    else:
+        if validation != "VALID":
+            context["reason"] = "Controller state is not valid."
+        elif state not in ACTIVE_CONTROLLER_STATES:
+            context["reason"] = (
+                f"Controller state is {state}; "
+                "controls require an active owner."
+            )
+        else:
+            context["reason"] = (
+                "The active Home Assistant owner is unknown."
+            )
         return context
 
     if radio_state is None:
@@ -374,6 +438,7 @@ def control_status(context):
         "enabled": context["enabled"],
         "active": context["active"],
         "owner": context["owner"],
+        "source": context["source"],
         "reason": context["reason"],
     }
     if context["enabled"]:
@@ -1305,7 +1370,13 @@ def collect_status():
 
     controller_data, events = controller_snapshot()
     components = controller_data.get("components", {})
-    control = control_context(config, controller_data)
+    ha_vip = results.get("vip:ha")
+    observed_owner = (
+        ha_vip.get("owner") if isinstance(ha_vip, dict) else None
+    )
+    control = control_context(
+        config, controller_data, observed_owner=observed_owner
+    )
 
     infrastructure = {
         f"Pi interface ({interface})": interface_status,

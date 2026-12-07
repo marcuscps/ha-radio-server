@@ -1178,6 +1178,67 @@ class ControlTests(unittest.TestCase):
         self.assertFalse(context["active"])
         self.assertIn("secondary", context["reason"])
 
+    def test_control_context_infers_owner_when_not_initialised(self):
+        context = web.control_context(
+            self.control_config(),
+            {
+                "state": "NOT INITIALISED",
+                "owner": "UNKNOWN",
+                "validation": "NOT INITIALISED",
+            },
+            {"owner": "primary", "consistent": True, "fresh": True},
+            observed_owner="primary",
+        )
+
+        self.assertTrue(context["active"])
+        self.assertEqual(context["owner"], "primary")
+        self.assertEqual(context["source"], "observed")
+
+    def test_control_context_refuses_inferred_owner_radio_mismatch(self):
+        context = web.control_context(
+            self.control_config(),
+            {
+                "state": "NOT INITIALISED",
+                "owner": "UNKNOWN",
+                "validation": "NOT INITIALISED",
+            },
+            {"owner": "secondary", "consistent": True, "fresh": True},
+            observed_owner="primary",
+        )
+
+        self.assertFalse(context["active"])
+        self.assertIn("radio ownership", context["reason"])
+
+    def test_control_context_refuses_inference_from_stale_radio(self):
+        context = web.control_context(
+            self.control_config(),
+            {
+                "state": "NOT INITIALISED",
+                "owner": "UNKNOWN",
+                "validation": "NOT INITIALISED",
+            },
+            {"owner": "primary", "consistent": True, "fresh": False},
+            observed_owner="primary",
+        )
+
+        self.assertFalse(context["active"])
+        self.assertIn("not fresh", context["reason"])
+
+    def test_control_context_refuses_an_invalid_controller(self):
+        context = web.control_context(
+            self.control_config(),
+            {
+                "state": "INVALID",
+                "owner": "UNKNOWN",
+                "validation": "INVALID",
+            },
+            {"owner": "primary", "consistent": True, "fresh": True},
+            observed_owner="primary",
+        )
+
+        self.assertFalse(context["active"])
+        self.assertIn("not valid", context["reason"])
+
     def test_check_control_offers_stop_for_a_running_app(self):
         state = web.check_control(
             self.check(), "primary", True, self.active_context()
@@ -1225,6 +1286,7 @@ class ControlTests(unittest.TestCase):
 
         self.assertEqual(payload["token"], web.CONTROL_TOKEN)
         self.assertTrue(payload["active"])
+        self.assertEqual(payload["source"], "controller")
 
     def test_build_service_rows_exposes_control_state(self):
         services = self.control_config()["services"]
@@ -1305,6 +1367,51 @@ class ControlTests(unittest.TestCase):
             {"addon": "45df7312_zigbee2mqtt"},
         )
         self.assertEqual(audit[0]["result"], "success")
+
+    def test_perform_control_uses_an_observed_owner_when_not_initialised(self):
+        controller = {
+            "state": "NOT INITIALISED",
+            "owner": "UNKNOWN",
+            "validation": "NOT INITIALISED",
+        }
+        with patch.object(
+            web, "probe_value", return_value=False
+        ), patch.object(
+            web, "read_token", return_value="secret"
+        ), patch.object(
+            web, "observed_ha_owner", return_value="primary"
+        ), patch.object(
+            web,
+            "radio_control_state",
+            return_value={
+                "owner": "primary",
+                "consistent": True,
+                "fresh": True,
+            },
+        ), patch.object(
+            web, "ha_service_call", return_value=(True, "accepted")
+        ) as caller:
+            status, payload = web.perform_control(
+                self.control_config(),
+                {
+                    "service": "home_assistant",
+                    "check": "zigbee2mqtt",
+                    "action": "start",
+                },
+                "192.0.2.9",
+                controller,
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["side"], "primary")
+        caller.assert_called_once_with(
+            "192.0.2.24",
+            8123,
+            "secret",
+            "hassio",
+            "addon_start",
+            {"addon": "45df7312_zigbee2mqtt"},
+        )
 
     def test_perform_control_reports_an_already_running_app(self):
         with patch.object(

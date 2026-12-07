@@ -163,6 +163,12 @@ h2 {
   opacity: .65;
 }
 
+.check-pill.control-disabled {
+  cursor: not-allowed;
+  border-style: dashed;
+  opacity: .78;
+}
+
 .control-message {
   min-height: 1.2em;
   margin: 10px 0 6px;

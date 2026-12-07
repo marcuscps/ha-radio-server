@@ -235,8 +235,8 @@ The dashboard is read-only unless `ha.controls_enabled` is explicitly set to `tr
 
 Controls are deliberately narrow:
 
-- Only the side that the controller records as the active HA owner is controllable. The standby side stays read-only.
-- The controller state must be `PRIMARY_ACTIVE` or `SECONDARY_ACTIVE`; pending, fault and unknown states are refused.
+- Only the side that the controller records as the active HA owner is controllable. If the controller has no recorded owner (`NOT INITIALISED` or `UNKNOWN`), the dashboard may infer the active side from the observed HA VIP owner, but only when a fresh, consistent radio collector records the same side. The standby side stays read-only.
+- The controller state must be `PRIMARY_ACTIVE` or `SECONDARY_ACTIVE`, or an ownerless `NOT INITIALISED`/`UNKNOWN` state suitable for the observed-owner fallback. Pending, fault and invalid states are refused.
 - When the radio collector is fresh, a radio owner that differs from the HA owner, or an inconsistent radio record, is refused.
 - The current app state is re-probed before the call. An indeterminate state is never toggled blindly, and an app that is already in the requested state is reported without a service call.
 - Requests must be same-origin JSON with the per-process control token from `/api/status` in the `X-HA-Control-Token` header. A global lock allows one control action at a time.

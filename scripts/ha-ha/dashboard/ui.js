@@ -97,6 +97,9 @@ function checkPills(checks, side, refresh) {
 
     const pill = element("span", classes, check.label);
     const reason = control?.reason;
+    if (reason) {
+      pill.classList.add("control-disabled");
+    }
     pill.title = reason
       ? `${check.label}: ${check.health}. ${reason}`
       : `${check.label}: ${check.health}`;
@@ -209,9 +212,16 @@ export function renderStatus(data, refresh) {
 
   const sub = document.querySelector(".sub");
   if (sub) {
-    sub.textContent = controlsEnabled
-      ? "System overview · HA radio app controls enabled"
-      : "Read-only system overview · Pi controller";
+    if (!controlsEnabled) {
+      sub.textContent = "Read-only system overview · Pi controller";
+    } else if (data.control?.active) {
+      const source = data.control.source === "observed"
+        ? " · active side inferred from VIP and radio"
+        : "";
+      sub.textContent = `System overview · HA radio app controls enabled${source}`;
+    } else {
+      sub.textContent = `Controls enabled but unavailable · ${data.control?.reason || "no active owner"}`;
+    }
   }
 
   const ownership = document.getElementById("ownership");
