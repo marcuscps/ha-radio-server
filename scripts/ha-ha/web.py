@@ -1777,6 +1777,15 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "HAResilienceDashboard/1.2"
     timeout = 15
 
+    def handle(self):
+        # A stalled or non-TLS client should only lose its own connection.
+        # Without this, the handshake failure would print a traceback for
+        # every browser preconnect.
+        try:
+            super().handle()
+        except (ssl.SSLError, ConnectionError, TimeoutError):
+            self.close_connection = True
+
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         config, settings, session = request_context(self)

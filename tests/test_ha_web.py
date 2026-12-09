@@ -221,6 +221,9 @@ class DashboardTests(unittest.TestCase):
 
         self.assertIn("do_handshake_on_connect=False", source)
         self.assertIn("timeout = 15", source)
+        self.assertIn(
+            "except (ssl.SSLError, ConnectionError, TimeoutError)", source
+        )
 
     def test_controller_snapshot_exposes_component_ownership(self):
         self.write_initialised_controller()
