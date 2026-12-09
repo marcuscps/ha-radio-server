@@ -43,6 +43,7 @@ class InstallScriptTests(unittest.TestCase):
             "Dashboard authentication is enabled but", source
         )
         self.assertIn("Dashboard TLS is enabled but", source)
+        self.assertIn("ha-ha-certificate-renew.timer", source)
 
 
 if __name__ == "__main__":

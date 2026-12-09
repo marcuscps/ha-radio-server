@@ -134,6 +134,75 @@ def load_metadata(path):
     return name, hosts, ips, days
 
 
+def certificate_details(certificate):
+    """Derive renewal parameters from an existing certificate.
+
+    Certificates created before renewal support have no metadata file. The
+    names in the certificate itself are sufficient to renew it.
+    """
+    subject = subprocess.run(
+        [
+            "openssl", "x509", "-noout", "-subject",
+            "-in", str(certificate),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if subject.returncode != 0:
+        raise RuntimeError(
+            subject.stderr.strip()
+            or f"unable to read the subject of {certificate}"
+        )
+
+    match = re.search(r"CN\s*=\s*([^,/\n]+)", subject.stdout)
+    if match is None:
+        raise RuntimeError(
+            f"cannot determine the common name of {certificate}"
+        )
+    name = match.group(1).strip()
+    if ".." in name or not HOSTNAME.fullmatch(name):
+        raise RuntimeError(f"invalid common name in {certificate}")
+
+    san = subprocess.run(
+        [
+            "openssl", "x509", "-noout", "-ext", "subjectAltName",
+            "-in", str(certificate),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if san.returncode != 0:
+        raise RuntimeError(
+            san.stderr.strip()
+            or f"unable to read the names in {certificate}"
+        )
+
+    hosts = [name]
+    ips = []
+    for kind, value in re.findall(r"(DNS|IP Address):([^,\n]+)", san.stdout):
+        value = value.strip()
+        if kind == "IP Address":
+            try:
+                ipaddress.ip_address(value)
+            except ValueError:
+                raise RuntimeError(
+                    f"invalid address in {certificate}: {value}"
+                )
+            if value not in ips:
+                ips.append(value)
+        else:
+            if ".." in value or not HOSTNAME.fullmatch(value):
+                raise RuntimeError(
+                    f"invalid DNS name in {certificate}: {value}"
+                )
+            if value not in hosts:
+                hosts.append(value)
+
+    return name, hosts, ips
+
+
 def set_owner(path, gid):
     if os.geteuid() == 0 and gid is not None:
         os.chown(path, 0, gid)
@@ -251,7 +320,7 @@ def renew(args, gid):
     ca_key = directory / "ca.key"
     ca_cert = directory / "ca.crt"
     metadata = directory / METADATA
-    for path in (ca_key, ca_cert, certificate, server_key, metadata):
+    for path in (ca_key, ca_cert, certificate, server_key):
         if not path.is_file():
             fail(f"cannot renew: missing {path}")
 
@@ -267,7 +336,20 @@ def renew(args, gid):
             )
             return 0
 
-    name, hosts, ips, days = load_metadata(metadata)
+    derived = not metadata.is_file()
+    if derived:
+        try:
+            name, hosts, ips = certificate_details(certificate)
+        except RuntimeError as error:
+            fail(str(error))
+        days = DEFAULT_DAYS
+        print(
+            f"NOTE: {metadata} is missing; reusing the names from "
+            f"{certificate}."
+        )
+    else:
+        name, hosts, ips, days = load_metadata(metadata)
+
     temporary = Path(tempfile.mkdtemp(prefix=".renew-", dir=directory))
     old_umask = os.umask(0o077)
     try:
@@ -281,6 +363,11 @@ def renew(args, gid):
         set_mode(new_cert, 0o644, gid)
         os.replace(new_key, server_key)
         os.replace(new_cert, certificate)
+        if derived:
+            fresh = temporary / METADATA
+            write_metadata(fresh, name, hosts, ips, days)
+            set_mode(fresh, 0o644, gid)
+            os.replace(fresh, metadata)
     except (OSError, RuntimeError) as error:
         fail(str(error))
     finally:
@@ -288,6 +375,8 @@ def renew(args, gid):
         shutil.rmtree(temporary, ignore_errors=True)
 
     print(f"Renewed {certificate} using the existing CA")
+    if derived:
+        print(f"Wrote {metadata} for future renewals")
     print(f"DNS names: {', '.join(hosts)}")
     if ips:
         print(f"IP addresses: {', '.join(ips)}")

@@ -261,6 +261,10 @@ install -m 0644 \
 install -m 0644 "$OUT/etc/systemd/system/ha-ha-web.service" \
     /etc/systemd/system/ha-ha-web.service
 install -m 0644 \
+    "$OUT/etc/systemd/system/ha-ha-certificate-renew.service" \
+    "$ROOT/systemd/ha-ha/ha-ha-certificate-renew.timer" \
+    /etc/systemd/system/
+install -m 0644 \
     "$ROOT/systemd/radio-server/radio-guard.service" \
     "$ROOT/systemd/radio-server/ha-radio-status.service" \
     "$ROOT/systemd/radio-server/ha-radio-status.timer" \
@@ -277,6 +281,13 @@ systemctl enable ha-dashboard-firewall.service ha-ha-monitor.service ha-ha-web.s
 systemctl restart ha-dashboard-firewall.service
 systemctl restart ha-ha-monitor.service
 systemctl restart ha-ha-web.service
+
+if [ "$HA_TLS_ENABLED" = "True" ]; then
+    echo "==> Enabling dashboard certificate renewal timer"
+    systemctl enable --now ha-ha-certificate-renew.timer
+else
+    systemctl disable --now ha-ha-certificate-renew.timer 2>/dev/null || true
+fi
 
 echo "==> Starting read-only radio status collector"
 systemctl enable --now ha-radio-status.timer
@@ -317,6 +328,10 @@ Create or replace the dashboard TLS certificate with:
 Then set ha.tls_enabled and ha.cookie_secure to true in DEFS.json and
 reinstall. Clients that do not trust /etc/ha-ha/tls/ca.crt will show a
 certificate warning; the connection is still encrypted.
+
+When TLS is enabled, ha-ha-certificate-renew.timer checks daily and renews
+the server certificate when it has less than 30 days left. Renewal keeps the
+private CA, so clients that trust it do not need to change.
 
 /etc/nftables.conf was not modified.
 EOF

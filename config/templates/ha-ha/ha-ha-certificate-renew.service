@@ -1,0 +1,10 @@
+[Unit]
+Description=Renew the Home Assistant Resilience dashboard certificate
+Documentation=file:///opt/radio-server/docs/ARCHITECTURE.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/ha-ha/make-cert.py --renew --if-expiring 30 --cert-file {{ha.tls_cert_file}} --key-file {{ha.tls_key_file}} --restart-unit ha-ha-web.service
+Nice=10

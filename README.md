@@ -62,6 +62,8 @@ Dashboard sign-in is opt-in. Create the operator password with `sudo python3 scr
 
 HTTPS is also opt-in. Create a private CA and server certificate with `sudo python3 scripts/ha-ha/make-cert.py --ip 192.0.2.12`, set `ha.tls_enabled` to `true`, set `ha.cookie_secure` to `true`, and reinstall. The helper writes `/etc/ha-ha/tls/ca.crt`, `server.crt` and `server.key`. Clients that do not trust `ca.crt` will show a certificate warning, but the connection is still encrypted. The dashboard serves HTTPS on the same port; plain HTTP is no longer accepted. The certificate must include every DNS name or IP address you use to reach the dashboard, so pass additional `--host` or `--ip` values when needed. If you front the dashboard with a TLS reverse proxy instead, leave `ha.tls_enabled` false and set `ha.cookie_secure` to `true`.
 
+When local TLS is enabled, `install.sh` also enables `ha-ha-certificate-renew.timer`. It checks daily and renews the server certificate once it has less than 30 days left. Renewal reuses the existing private CA, so clients that trust `ca.crt` do not need to change anything. This is a systemd timer rather than cron so the renewal shares the existing service logging and restart controls. If the certificate was created before renewal support existed, the first renewal reads its names and records them for later.
+
 The local definitions file and generated output are excluded from Git.
 
 ## Important safety rules

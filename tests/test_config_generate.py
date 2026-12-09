@@ -131,6 +131,20 @@ class DefinitionsTests(unittest.TestCase):
         self.assertIn("--host 192.0.2.12", unit)
         self.assertNotIn("{{", unit)
 
+        renew_source = (
+            generate.ROOT
+            / "config/templates/ha-ha/ha-ha-certificate-renew.service"
+        ).read_text()
+        renew = generate.render(
+            renew_source, values, "ha-ha-certificate-renew.service"
+        )
+
+        self.assertIn("--renew", renew)
+        self.assertIn("--if-expiring 30", renew)
+        self.assertIn("/etc/ha-ha/tls/server.crt", renew)
+        self.assertIn("/etc/ha-ha/tls/server.key", renew)
+        self.assertNotIn("{{", renew)
+
     def test_dashboard_clients_default_to_npm_addresses(self):
         definitions = self.valid_definitions()
         del definitions["endpoints"]["dashboard_clients"]
@@ -294,6 +308,14 @@ class DefinitionsTests(unittest.TestCase):
         definitions["ha"]["cookie_secure"] = True
 
         generate.validate(definitions)
+
+    def test_ha_tls_files_must_share_a_directory(self):
+        definitions = self.valid_definitions()
+        definitions["ha"]["tls_cert_file"] = "/etc/ha-ha/tls/server.crt"
+        definitions["ha"]["tls_key_file"] = "/etc/ha-ha/keys/server.key"
+
+        with self.assertRaises(ValueError):
+            generate.values_for(definitions)
 
     def test_ha_auth_file_must_be_absolute(self):
         definitions = self.valid_definitions()

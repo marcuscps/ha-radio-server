@@ -17,6 +17,7 @@ TEMPLATES = {
     "templates/ha-ha/config.json": "opt/ha-ha/config.json",
     "templates/ha-ha/ha-dashboard.nft": "etc/ha-dashboard.nft",
     "templates/ha-ha/ha-ha-web.service": "etc/systemd/system/ha-ha-web.service",
+    "templates/ha-ha/ha-ha-certificate-renew.service": "etc/systemd/system/ha-ha-certificate-renew.service",
     "templates/radio-ownership/config.json": "opt/radio-ownership/config.json",
     "templates/radio-server/ser2net.yaml": "etc/ser2net.yaml",
     "templates/radio-server/radio-guard.nft": "etc/radio-guard.nft",
@@ -278,6 +279,14 @@ def values_for(defs):
         values.setdefault(f"ha.{key}", default)
 
     values.setdefault("ha.control_token_file", values["ha.token_file"])
+
+    if Path(values["ha.tls_cert_file"]).parent != Path(
+        values["ha.tls_key_file"]
+    ).parent:
+        fail(
+            "ha.tls_cert_file and ha.tls_key_file must be in the "
+            "same directory so certificate renewal can find the CA"
+        )
 
     return values
 
