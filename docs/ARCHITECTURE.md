@@ -262,6 +262,7 @@ TLS is disabled unless `ha.tls_enabled` is `true`. When enabled, `web.py` wraps 
 - Give the server key to `root:ha-monitor`, mode `0640`, and keep the CA key `root:root`, mode `0600`. `install.sh` refuses to start with TLS enabled when either the certificate or key is missing or unreadable by `ha-monitor`.
 - `ha.cookie_secure` must be `true` when `ha.tls_enabled` is `true`; the generator rejects other combinations.
 - The dashboard accepts only HTTPS on its configured port when TLS is enabled. There is no automatic HTTP-to-HTTPS listener and no plaintext fallback.
+- TLS handshakes run in per-connection handler threads rather than the accept loop, and each connection has a 15-second idle timeout. A client that opens TCP and never completes a handshake therefore cannot block other clients.
 - A client that does not trust `ca.crt` receives a browser warning. The connection is encrypted, but the warning is expected until the CA is installed in that client's trust store. Leaving the CA installed on management devices avoids training users to click through warnings.
 - Certificates are not renewed automatically. Re-run `make-cert.py --force` and reinstall before expiry. Replacing the CA requires updating the CA certificate on every client.
 - If TLS terminates at a reverse proxy instead, leave `ha.tls_enabled` false and set `ha.cookie_secure` true. In that topology the proxy-to-dashboard hop is plaintext unless the dashboard is also given TLS.

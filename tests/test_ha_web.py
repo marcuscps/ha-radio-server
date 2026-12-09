@@ -216,6 +216,12 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("<script>", page)
         self.assertIn('<script type="module" src="/app.js"></script>', page)
 
+    def test_tls_handshake_is_not_performed_in_the_accept_loop(self):
+        source = MODULE.read_text()
+
+        self.assertIn("do_handshake_on_connect=False", source)
+        self.assertIn("timeout = 15", source)
+
     def test_controller_snapshot_exposes_component_ownership(self):
         self.write_initialised_controller()
         status = web.controller_status()

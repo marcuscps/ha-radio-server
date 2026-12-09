@@ -1775,6 +1775,7 @@ def read_json_body(handler, limit):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "HAResilienceDashboard/1.2"
+    timeout = 15
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
@@ -2140,7 +2141,9 @@ def main():
                 keyfile=settings["key_file"],
             )
             server.socket = context.wrap_socket(
-                server.socket, server_side=True
+                server.socket,
+                server_side=True,
+                do_handshake_on_connect=False,
             )
         except (OSError, ssl.SSLError) as error:
             logging.error("Unable to start HTTPS: %s", error)
