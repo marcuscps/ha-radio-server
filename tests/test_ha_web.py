@@ -216,6 +216,16 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("<script>", page)
         self.assertIn('<script type="module" src="/app.js"></script>', page)
 
+    def test_session_bar_sits_in_the_page_header(self):
+        page = (DASHBOARD / "index.html").read_text()
+        header = page.split('<header class="page-header">', 1)[1]
+        header = header.split("</header>", 1)[0]
+
+        self.assertIn('id="session-bar"', header)
+        self.assertIn('id="session-user"', header)
+        self.assertIn('id="logout-button"', header)
+        self.assertNotIn('id="session-bar"', page.replace(header, ""))
+
     def test_tls_handshake_is_not_performed_in_the_accept_loop(self):
         source = MODULE.read_text()
 

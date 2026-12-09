@@ -429,11 +429,19 @@ footer {
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
-  margin: 0 0 16px;
+  margin-left: auto;
 }
 
 .session-bar[hidden] {
   display: none;
+}
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
 }
 
 .session-logout {
