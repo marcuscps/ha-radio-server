@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Sign in · HA Resilience</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body class="login-page">
+<main class="login-panel">
+<h1>Home Assistant Resilience</h1>
+<p class="sub">Sign in to view and operate the dashboard.</p>
+<form id="login-form" class="login-form" novalidate>
+<label for="login-username">Username</label>
+<input id="login-username" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" required>
+<label for="login-password">Password</label>
+<input id="login-password" name="password" type="password" autocomplete="current-password" required>
+<p id="login-error" class="login-error" role="alert"></p>
+<button type="submit" id="login-submit">Sign in</button>
+</form>
+<small class="muted">Access is limited to authorised operators. Sessions expire after a period of inactivity.</small>
+</main>
+<script type="module" src="/login.js"></script>
+</body>
+</html>

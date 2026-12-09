@@ -37,6 +37,10 @@
     "zigbee2mqtt_entity": "binary_sensor.zigbee2mqtt_running",
     "otbr_entity": "binary_sensor.openthread_border_router_running",
     "zigbee2mqtt_addon": "45df7312_zigbee2mqtt",
-    "otbr_addon": "core_openthread_border_router"
+    "otbr_addon": "core_openthread_border_router",
+    "auth_enabled": false,
+    "auth_file": "/etc/ha-ha/auth.json",
+    "cookie_secure": false,
+    "session_timeout_seconds": 43200
   }
 }

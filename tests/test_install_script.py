@@ -33,6 +33,15 @@ class InstallScriptTests(unittest.TestCase):
         ):
             self.assertNotIn(command, source)
 
+    def test_script_installs_dashboard_authentication_files(self):
+        source = SCRIPT.read_text()
+
+        self.assertIn('"$ROOT/scripts/ha-ha/auth.py"', source)
+        self.assertIn('"$ROOT/scripts/ha-ha/set-password.py"', source)
+        self.assertIn(
+            "Dashboard authentication is enabled but", source
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

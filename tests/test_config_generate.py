@@ -230,6 +230,37 @@ class DefinitionsTests(unittest.TestCase):
         self.assertEqual(
             values["ha.otbr_addon"], "core_openthread_border_router"
         )
+        self.assertEqual(
+            values["ha.auth_file"], "/etc/ha-ha/auth.json"
+        )
+        self.assertFalse(values["ha.auth_enabled"])
+        self.assertFalse(values["ha.cookie_secure"])
+        self.assertEqual(
+            values["ha.session_timeout_seconds"], 43200
+        )
+
+    def test_ha_auth_file_must_be_absolute(self):
+        definitions = self.valid_definitions()
+        definitions["ha"]["auth_file"] = "relative/auth.json"
+
+        with self.assertRaises(ValueError):
+            generate.validate(definitions)
+
+    def test_ha_auth_flags_must_be_boolean(self):
+        for key in ("auth_enabled", "cookie_secure"):
+            definitions = self.valid_definitions()
+            definitions["ha"][key] = "yes"
+
+            with self.assertRaises(ValueError):
+                generate.validate(definitions)
+
+    def test_ha_session_timeout_must_be_in_range(self):
+        for value in (299, 604801, True, "3600"):
+            definitions = self.valid_definitions()
+            definitions["ha"]["session_timeout_seconds"] = value
+
+            with self.assertRaises(ValueError):
+                generate.validate(definitions)
 
     def test_ha_token_file_must_be_absolute(self):
         definitions = self.valid_definitions()
@@ -329,6 +360,14 @@ class DefinitionsTests(unittest.TestCase):
             rendered["ha"]["control_token_file"], "/etc/ha-ha/ha_token"
         )
         self.assertFalse(rendered["ha"]["controls_enabled"])
+        self.assertFalse(rendered["ha"]["auth_enabled"])
+        self.assertEqual(
+            rendered["ha"]["auth_file"], "/etc/ha-ha/auth.json"
+        )
+        self.assertFalse(rendered["ha"]["cookie_secure"])
+        self.assertEqual(
+            rendered["ha"]["session_timeout_seconds"], 43200
+        )
         self.assertEqual(
             [check["id"] for check in rendered["services"][2]["checks"]],
             ["zigbee2mqtt", "otbr"],

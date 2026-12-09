@@ -423,3 +423,101 @@ footer {
   background: #6e2b31;
   border-color: #ff626b;
 }
+
+.session-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: 0 0 16px;
+}
+
+.session-bar[hidden] {
+  display: none;
+}
+
+.session-logout {
+  font: inherit;
+  font-size: .82rem;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid #526170;
+  background: #263646;
+  color: #e8edf2;
+  cursor: pointer;
+}
+
+.session-logout:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.login-page {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 24px;
+  box-sizing: border-box;
+}
+
+.login-panel {
+  width: min(380px, 100%);
+  padding: 24px;
+  border: 1px solid #2f3d4b;
+  border-radius: 14px;
+  background: #16212c;
+}
+
+.login-panel h1 {
+  margin-top: 0;
+}
+
+.login-form {
+  display: grid;
+  gap: 6px;
+  margin-top: 18px;
+}
+
+.login-form label {
+  font-size: .85rem;
+  color: #b8c4cf;
+}
+
+.login-form input {
+  font: inherit;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid #526170;
+  background: #101820;
+  color: #e8edf2;
+}
+
+.login-form input:focus {
+  outline: 2px solid #4f9ed1;
+  outline-offset: 1px;
+}
+
+.login-form button {
+  margin-top: 10px;
+  font: inherit;
+  font-weight: 700;
+  padding: 9px 14px;
+  border-radius: 8px;
+  border: 1px solid #36d995;
+  background: #2f6f57;
+  color: #e8edf2;
+  cursor: pointer;
+}
+
+.login-form button:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.login-error {
+  color: #ff7777;
+  min-height: 1.2em;
+  margin: 2px 0;
+  font-size: .9rem;
+}

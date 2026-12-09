@@ -187,7 +187,10 @@ class DashboardTests(unittest.TestCase):
         files = {name for name, _ in web.STATIC_ROUTES.values()}
         self.assertEqual(
             files,
-            {"index.html", "app.js", "api.js", "ui.js", "styles.css"},
+            {
+                "index.html", "login.html", "app.js", "api.js",
+                "ui.js", "login.js", "styles.css",
+            },
         )
 
     def test_page_is_read_only(self):
@@ -1617,6 +1620,108 @@ class ControlTests(unittest.TestCase):
         self.assertIn("401", detail)
 
 
+class DashboardAuthTests(unittest.TestCase):
+
+    def setUp(self):
+        web.SESSIONS.clear()
+        web.LOGIN_FAILURES.clear()
+
+    def test_auth_settings_defaults(self):
+        settings = web.auth_settings({})
+
+        self.assertFalse(settings["enabled"])
+        self.assertEqual(settings["file"], "/etc/ha-ha/auth.json")
+        self.assertFalse(settings["cookie_secure"])
+        self.assertEqual(
+            settings["session_timeout"], web.SESSION_TIMEOUT
+        )
+
+    def test_auth_settings_accepts_configured_values(self):
+        settings = web.auth_settings({
+            "ha": {
+                "auth_enabled": True,
+                "auth_file": "/etc/ha-ha/custom.json",
+                "cookie_secure": True,
+                "session_timeout_seconds": 900,
+            }
+        })
+
+        self.assertTrue(settings["enabled"])
+        self.assertEqual(settings["file"], "/etc/ha-ha/custom.json")
+        self.assertTrue(settings["cookie_secure"])
+        self.assertEqual(settings["session_timeout"], 900)
+
+    def test_auth_settings_falls_back_for_invalid_values(self):
+        settings = web.auth_settings({
+            "ha": {
+                "auth_file": "relative/path",
+                "session_timeout_seconds": 10,
+            }
+        })
+
+        self.assertEqual(settings["file"], "/etc/ha-ha/auth.json")
+        self.assertEqual(
+            settings["session_timeout"], web.SESSION_TIMEOUT
+        )
+
+    def test_session_is_valid_until_it_expires(self):
+        sid, _ = web.create_session("admin", 60, now=1000)
+
+        self.assertEqual(
+            web.get_session(sid, now=1059)["username"], "admin"
+        )
+        self.assertIsNone(web.get_session(sid, now=1120))
+
+    def test_deleted_session_is_not_valid(self):
+        sid, _ = web.create_session("admin", 60, now=1000)
+
+        web.delete_session(sid)
+
+        self.assertIsNone(web.get_session(sid, now=1000))
+
+    def test_login_rate_limit_locks_then_expires(self):
+        source = "192.0.2.9"
+        for attempt in range(web.LOGIN_MAX_FAILURES):
+            web.record_login_failure(source, now=100 + attempt)
+
+        self.assertGreater(
+            web.login_retry_after(source, now=104), 0
+        )
+        self.assertEqual(
+            web.login_retry_after(
+                source, now=100 + web.LOGIN_FAILURE_WINDOW + 1
+            ),
+            0,
+        )
+
+    def test_login_success_clears_failures(self):
+        source = "192.0.2.9"
+        web.record_login_failure(source, now=100)
+
+        web.clear_login_failures(source)
+
+        self.assertEqual(web.login_retry_after(source, now=100), 0)
+
+    def test_session_cookie_flags(self):
+        insecure = {"session_timeout": 900, "cookie_secure": False}
+        secure = {"session_timeout": 900, "cookie_secure": True}
+
+        cookie = web.session_cookie("abc", insecure)
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        self.assertIn("Max-Age=900", cookie)
+        self.assertNotIn("Secure", cookie)
+        self.assertIn("Secure", web.session_cookie("abc", secure))
+
+    def test_cookie_value_parses_a_header(self):
+        header = "other=1; ha_session=abc123; last=2"
+
+        self.assertEqual(
+            web.cookie_value(header, web.SESSION_COOKIE), "abc123"
+        )
+        self.assertIsNone(web.cookie_value(header, "missing"))
+
+
 class ControlHandlerTests(unittest.TestCase):
 
     class FakeHandler:
@@ -1625,9 +1730,22 @@ class ControlHandlerTests(unittest.TestCase):
             self.rfile = io.BytesIO(body)
             self.client_address = ("192.0.2.9", 1234)
             self.response = None
+            self.response_headers = None
 
-        def send_json(self, status, payload):
+        def send_json(self, status, payload, headers=None):
             self.response = (status, payload)
+            self.response_headers = headers
+
+        def respond(self, status, content_type, body, headers=None):
+            self.response = (status, json.loads(body))
+            self.response_headers = headers
+
+    def setUp(self):
+        web.SESSIONS.clear()
+        web.LOGIN_FAILURES.clear()
+        patcher = patch.object(web, "read_config", return_value={})
+        self.read_config = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def headers(self, **overrides):
         headers = {
@@ -1636,6 +1754,18 @@ class ControlHandlerTests(unittest.TestCase):
             "X-HA-Control-Token": web.CONTROL_TOKEN,
             "Content-Type": "application/json",
             "Content-Length": "2",
+        }
+        headers.update(overrides)
+        return headers
+
+    def auth_headers(self, sid, csrf, **overrides):
+        headers = {
+            "Origin": "http://192.0.2.12:8080",
+            "Host": "192.0.2.12:8080",
+            "Content-Type": "application/json",
+            "Content-Length": "2",
+            "Cookie": f"{web.SESSION_COOKIE}={sid}",
+            "X-CSRF-Token": csrf,
         }
         headers.update(overrides)
         return headers
@@ -1672,14 +1802,211 @@ class ControlHandlerTests(unittest.TestCase):
     def test_handler_passes_a_valid_request_to_the_controller(self):
         handler = self.FakeHandler(self.headers())
         with patch.object(
-            web, "read_config", return_value={}
-        ), patch.object(
             web, "perform_control", return_value=(200, {"ok": True})
         ) as control:
             web.Handler.handle_control(handler)
 
         self.assertEqual(handler.response, (200, {"ok": True}))
         control.assert_called_once()
+
+    def test_handler_requires_a_session_when_auth_is_enabled(self):
+        self.read_config.return_value = {"ha": {"auth_enabled": True}}
+        handler = self.FakeHandler(self.headers())
+
+        web.Handler.handle_control(handler)
+
+        self.assertEqual(handler.response[0], 401)
+        self.assertTrue(handler.response[1]["auth_required"])
+
+    def test_handler_accepts_a_session_with_a_csrf_token(self):
+        self.read_config.return_value = {"ha": {"auth_enabled": True}}
+        sid, session = web.create_session("admin", 3600)
+        handler = self.FakeHandler(
+            self.auth_headers(sid, session["csrf"])
+        )
+
+        with patch.object(
+            web, "perform_control", return_value=(200, {"ok": True})
+        ) as control:
+            web.Handler.handle_control(handler)
+
+        self.assertEqual(handler.response, (200, {"ok": True}))
+        self.assertEqual(control.call_args.kwargs["user"], "admin")
+
+    def test_handler_rejects_a_session_without_the_csrf_token(self):
+        self.read_config.return_value = {"ha": {"auth_enabled": True}}
+        sid, _ = web.create_session("admin", 3600)
+        handler = self.FakeHandler(
+            self.auth_headers(sid, "wrong")
+        )
+
+        web.Handler.handle_control(handler)
+
+        self.assertEqual(handler.response[0], 403)
+        self.assertIn("CSRF", handler.response[1]["error"])
+
+    def test_handler_rejects_a_wrong_password(self):
+        self.read_config.return_value = self.auth_config()
+        payload = json.dumps({
+            "username": "admin",
+            "password": "wrong password",
+        }).encode()
+        handler = self.FakeHandler(self.login_headers(payload), body=payload)
+
+        web.Handler.handle_login(handler)
+
+        self.assertEqual(handler.response[0], 401)
+
+    def test_handler_sets_a_session_cookie_on_success(self):
+        config = self.auth_config()
+        self.read_config.return_value = config
+        payload = json.dumps({
+            "username": "admin",
+            "password": "correct horse battery",
+        }).encode()
+        handler = self.FakeHandler(self.login_headers(payload), body=payload)
+
+        web.Handler.handle_login(handler)
+
+        self.assertEqual(handler.response[0], 200)
+        cookie = handler.response_headers["Set-Cookie"]
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Strict", cookie)
+        self.assertNotIn("Secure", cookie)
+        sid = cookie.split("=", 1)[1].split(";", 1)[0]
+        self.assertIsNotNone(web.get_session(sid))
+
+    def test_session_cookie_is_secure_when_configured(self):
+        config = self.auth_config(cookie_secure=True)
+        self.read_config.return_value = config
+        payload = json.dumps({
+            "username": "admin",
+            "password": "correct horse battery",
+        }).encode()
+        handler = self.FakeHandler(self.login_headers(payload), body=payload)
+
+        web.Handler.handle_login(handler)
+
+        self.assertIn(
+            "Secure", handler.response_headers["Set-Cookie"]
+        )
+
+    def test_handler_logs_out_and_deletes_the_session(self):
+        self.read_config.return_value = {"ha": {"auth_enabled": True}}
+        sid, session = web.create_session("admin", 3600)
+        handler = self.FakeHandler(
+            self.auth_headers(sid, session["csrf"])
+        )
+
+        web.Handler.handle_logout(handler)
+
+        self.assertEqual(handler.response[0], 200)
+        self.assertIsNone(web.get_session(sid))
+
+    def test_logout_requires_the_csrf_token(self):
+        self.read_config.return_value = {"ha": {"auth_enabled": True}}
+        sid, _ = web.create_session("admin", 3600)
+        handler = self.FakeHandler(self.auth_headers(sid, "wrong"))
+
+        web.Handler.handle_logout(handler)
+
+        self.assertEqual(handler.response[0], 403)
+        self.assertIsNotNone(web.get_session(sid))
+
+    def test_login_fails_closed_when_the_credential_file_is_missing(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.read_config.return_value = {
+            "ha": {
+                "auth_enabled": True,
+                "auth_file": str(Path(directory.name) / "missing.json"),
+            }
+        }
+        payload = json.dumps({
+            "username": "admin",
+            "password": "correct horse battery",
+        }).encode()
+        handler = self.FakeHandler(self.login_headers(payload), body=payload)
+
+        web.Handler.handle_login(handler)
+
+        self.assertEqual(handler.response[0], 503)
+        self.assertIsNone(handler.response_headers)
+
+    def test_login_rejects_a_non_ascii_username_without_crashing(self):
+        config = self.auth_config()
+        self.read_config.return_value = config
+        payload = json.dumps({
+            "username": "\u00fcser",
+            "password": "correct horse battery",
+        }).encode()
+        handler = self.FakeHandler(self.login_headers(payload), body=payload)
+
+        web.Handler.handle_login(handler)
+
+        self.assertEqual(handler.response[0], 401)
+
+    def test_status_omits_the_control_token_when_auth_is_enabled(self):
+        sid, session = web.create_session("admin", 3600)
+        handler = self.FakeHandler({})
+        with patch.object(
+            web,
+            "collect_status",
+            return_value={"control": {"token": "secret", "enabled": True}},
+        ):
+            web.Handler.send_status(
+                handler, web.auth_settings({"ha": {"auth_enabled": True}}),
+                session,
+            )
+
+        payload = handler.response[1]
+        self.assertNotIn("token", payload["control"])
+        self.assertEqual(payload["auth"]["user"], "admin")
+        self.assertEqual(payload["auth"]["role"], "operator")
+        self.assertEqual(payload["auth"]["csrf"], session["csrf"])
+
+    def test_status_keeps_the_control_token_when_auth_is_disabled(self):
+        handler = self.FakeHandler({})
+        with patch.object(
+            web,
+            "collect_status",
+            return_value={"control": {"token": "secret", "enabled": True}},
+        ):
+            web.Handler.send_status(
+                handler, web.auth_settings({}), None
+            )
+
+        payload = handler.response[1]
+        self.assertEqual(payload["control"]["token"], "secret")
+        self.assertFalse(payload["auth"]["enabled"])
+        self.assertIsNone(payload["auth"]["user"])
+
+    def auth_config(self, cookie_secure=False):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "auth.json"
+        path.write_text(json.dumps(web.auth.make_record(
+            "admin",
+            "correct horse battery",
+            iterations=120_000,
+        )))
+        return {
+            "ha": {
+                "auth_enabled": True,
+                "auth_file": str(path),
+                "cookie_secure": cookie_secure,
+            }
+        }
+
+    def login_headers(self, payload, **overrides):
+        headers = {
+            "Origin": "http://192.0.2.12:8080",
+            "Host": "192.0.2.12:8080",
+            "Content-Type": "application/json",
+            "Content-Length": str(len(payload)),
+        }
+        headers.update(overrides)
+        return headers
 
 
 if __name__ == "__main__":

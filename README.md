@@ -58,6 +58,8 @@ The `agent` probe queries a read-only agent on Proxmox or the NAS. Install it on
 
 The dashboard is read-only by default. Setting `ha.controls_enabled` to `true` turns the Zigbee2MQTT and OTBR pills on the active HA side into confirmed start/stop controls. The control token must belong to a Home Assistant admin user, and every action is audited. This does not enable host switching, failover, or radio ownership changes.
 
+Dashboard sign-in is opt-in. Create the operator password with `sudo python3 scripts/ha-ha/set-password.py`, then set `ha.auth_enabled` to `true` and reinstall. When enabled, the dashboard requires a local session for every page and API request, and control requests also require a per-session CSRF token. If the credential file is missing or invalid, sign-in fails closed rather than falling back to unauthenticated access. Set `ha.cookie_secure` to `true` once the dashboard is served over HTTPS; without TLS the session cookie and password remain visible to anyone who can observe the network. Network access restriction by nftables remains the outer boundary.
+
 The local definitions file and generated output are excluded from Git.
 
 ## Important safety rules

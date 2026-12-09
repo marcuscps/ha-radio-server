@@ -31,7 +31,11 @@
   "ha": {
     "token_file": "{{ha.token_file}}",
     "control_token_file": "{{ha.control_token_file}}",
-    "controls_enabled": {{ha.controls_enabled}}
+    "controls_enabled": {{ha.controls_enabled}},
+    "auth_enabled": {{ha.auth_enabled}},
+    "auth_file": "{{ha.auth_file}}",
+    "cookie_secure": {{ha.cookie_secure}},
+    "session_timeout_seconds": {{ha.session_timeout_seconds}}
   },
   "services": [
     {

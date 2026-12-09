@@ -3,6 +3,7 @@
 
 import argparse
 import concurrent.futures
+import hmac
 import json
 import logging
 import os
@@ -12,12 +13,16 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import auth  # noqa: E402
 
 CONFIG = Path("/opt/ha-ha/config.json")
 STATE_FILE = Path("/var/lib/ha-resilience/state.json")
@@ -36,11 +41,25 @@ CONTROL_MAX_BODY = 4096
 CONTROL_ACTIONS = {"start": "addon_start", "stop": "addon_stop"}
 ACTIVE_CONTROLLER_STATES = {"PRIMARY_ACTIVE", "SECONDARY_ACTIVE"}
 
+SESSION_COOKIE = "ha_session"
+SESSION_TIMEOUT = 12 * 60 * 60
+SESSION_MIN_TIMEOUT = 5 * 60
+SESSION_MAX_TIMEOUT = 7 * 24 * 60 * 60
+SESSIONS = {}
+SESSION_LOCK = threading.Lock()
+LOGIN_FAILURES = {}
+LOGIN_MAX_FAILURES = 5
+LOGIN_FAILURE_WINDOW = 5 * 60
+LOGIN_MAX_BODY = 4096
+PUBLIC_PATHS = {"/login", "/login.js", "/styles.css"}
+
 STATIC_ROUTES = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/login": ("login.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/api.js": ("api.js", "text/javascript; charset=utf-8"),
     "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
+    "/login.js": ("login.js", "text/javascript; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
 }
 
@@ -382,6 +401,181 @@ def controls_enabled(config):
     return ha_settings(config).get("controls_enabled") is True
 
 
+def auth_settings(config):
+    """Return the dashboard authentication settings."""
+    ha = ha_settings(config)
+
+    timeout = ha.get("session_timeout_seconds", SESSION_TIMEOUT)
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, int)
+        or not SESSION_MIN_TIMEOUT <= timeout <= SESSION_MAX_TIMEOUT
+    ):
+        timeout = SESSION_TIMEOUT
+
+    auth_file = ha.get("auth_file")
+    if (
+        not isinstance(auth_file, str)
+        or not auth_file.startswith("/")
+    ):
+        auth_file = "/etc/ha-ha/auth.json"
+
+    return {
+        "enabled": ha.get("auth_enabled") is True,
+        "file": auth_file,
+        "cookie_secure": ha.get("cookie_secure") is True,
+        "session_timeout": timeout,
+    }
+
+
+def cookie_value(header, name):
+    for part in (header or "").split(";"):
+        key, _, value = part.strip().partition("=")
+        if key == name:
+            return value
+    return None
+
+
+def _purge_sessions_locked(now):
+    expired = [
+        sid
+        for sid, session in SESSIONS.items()
+        if now - session["last_seen"] > session["timeout"]
+    ]
+    for sid in expired:
+        SESSIONS.pop(sid, None)
+
+
+def create_session(username, timeout, now=None):
+    """Create a session and return (id, session snapshot)."""
+    now = time.monotonic() if now is None else now
+    sid = secrets.token_urlsafe(32)
+    session = {
+        "username": username,
+        "role": "operator",
+        "csrf": secrets.token_urlsafe(32),
+        "created": now,
+        "last_seen": now,
+        "timeout": timeout,
+    }
+    with SESSION_LOCK:
+        _purge_sessions_locked(now)
+        SESSIONS[sid] = session
+    return sid, dict(session)
+
+
+def get_session(sid, now=None):
+    """Return a live session snapshot, or None."""
+    if not isinstance(sid, str) or not sid:
+        return None
+    now = time.monotonic() if now is None else now
+    with SESSION_LOCK:
+        _purge_sessions_locked(now)
+        session = SESSIONS.get(sid)
+        if session is None:
+            return None
+        if now - session["last_seen"] > session["timeout"]:
+            SESSIONS.pop(sid, None)
+            return None
+        session["last_seen"] = now
+        return dict(session)
+
+
+def delete_session(sid):
+    if not isinstance(sid, str) or not sid:
+        return
+    with SESSION_LOCK:
+        SESSIONS.pop(sid, None)
+
+
+def session_for_request(handler, settings):
+    if not settings["enabled"]:
+        return None
+    sid = cookie_value(
+        handler.headers.get("Cookie", ""), SESSION_COOKIE
+    )
+    return get_session(sid)
+
+
+def login_retry_after(source, now=None):
+    """Return seconds until another login attempt is allowed, or 0."""
+    now = time.monotonic() if now is None else now
+    with SESSION_LOCK:
+        attempts = [
+            attempt
+            for attempt in LOGIN_FAILURES.get(source, ())
+            if now - attempt < LOGIN_FAILURE_WINDOW
+        ]
+        if attempts:
+            LOGIN_FAILURES[source] = attempts
+        else:
+            LOGIN_FAILURES.pop(source, None)
+        if len(attempts) < LOGIN_MAX_FAILURES:
+            return 0
+        return max(1, int(LOGIN_FAILURE_WINDOW - (now - attempts[0])))
+
+
+def record_login_failure(source, now=None):
+    now = time.monotonic() if now is None else now
+    with SESSION_LOCK:
+        attempts = [
+            attempt
+            for attempt in LOGIN_FAILURES.get(source, ())
+            if now - attempt < LOGIN_FAILURE_WINDOW
+        ]
+        attempts.append(now)
+        LOGIN_FAILURES[source] = attempts
+
+
+def clear_login_failures(source):
+    with SESSION_LOCK:
+        LOGIN_FAILURES.pop(source, None)
+
+
+def session_cookie(sid, settings):
+    parts = [
+        f"{SESSION_COOKIE}={sid}",
+        "Path=/",
+        "HttpOnly",
+        "SameSite=Strict",
+        f"Max-Age={settings['session_timeout']}",
+    ]
+    if settings["cookie_secure"]:
+        parts.append("Secure")
+    return "; ".join(parts)
+
+
+def cleared_session_cookie(settings):
+    parts = [
+        f"{SESSION_COOKIE}=",
+        "Path=/",
+        "HttpOnly",
+        "SameSite=Strict",
+        "Max-Age=0",
+    ]
+    if settings["cookie_secure"]:
+        parts.append("Secure")
+    return "; ".join(parts)
+
+
+def constant_time_equal(left, right):
+    """Compare two strings without leaking their common prefix length."""
+    if not isinstance(left, str) or not isinstance(right, str):
+        return False
+    return hmac.compare_digest(
+        left.encode("utf-8"), right.encode("utf-8")
+    )
+
+
+def csrf_matches(session, token):
+    return (
+        isinstance(session, dict)
+        and isinstance(token, str)
+        and bool(token)
+        and constant_time_equal(token, session.get("csrf", ""))
+    )
+
+
 def control_context(
     config, controller_data, radio_state=None, observed_owner=None
 ):
@@ -627,7 +821,7 @@ def append_control_audit(entry):
         logging.exception("Unable to write control audit entry")
 
 
-def perform_control(config, payload, source, controller_data=None):
+def perform_control(config, payload, source, controller_data=None, user=None):
     """Validate and execute one HA add-on start or stop request."""
     if not controls_enabled(config):
         return 403, {"ok": False, "error": "Controls are disabled."}
@@ -742,6 +936,7 @@ def perform_control(config, payload, source, controller_data=None):
     append_control_audit({
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "source": source,
+        "user": user,
         "service": service.get("id") if isinstance(service, dict) else None,
         "check": check_id,
         "addon": addon,
@@ -1270,7 +1465,6 @@ def monitor_status():
 
 # Load the controller library from the installed dashboard directory.
 # Importing it does not run its CLI or perform controller operations.
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resilience as controller
 
 
@@ -1500,14 +1694,103 @@ def collect_status():
     }
 
 
+def request_context(handler):
+    """Return (config, auth settings, session) for a request."""
+    try:
+        config = read_config()
+    except Exception:
+        logging.exception("Unable to read dashboard configuration")
+        return None, None, None
+    settings = auth_settings(config)
+    session = session_for_request(handler, settings)
+    return config, settings, session
+
+
+def origin_ok(handler):
+    origin = handler.headers.get("Origin")
+    if not origin:
+        return True
+    host = handler.headers.get("Host", "")
+    return origin in {f"http://{host}", f"https://{host}"}
+
+
+def read_json_body(handler, limit):
+    """Return (payload, (status, error)) for a JSON request body."""
+    content_type = (
+        handler.headers.get("Content-Type", "")
+        .split(";", 1)[0]
+        .strip()
+        .lower()
+    )
+    if content_type != "application/json":
+        return None, (415, {
+            "ok": False,
+            "error": "Requests must be JSON.",
+        })
+
+    try:
+        length = int(handler.headers.get("Content-Length", ""))
+    except ValueError:
+        length = 0
+    if length <= 0:
+        return None, (400, {
+            "ok": False,
+            "error": "A JSON request body is required.",
+        })
+    if length > limit:
+        return None, (413, {
+            "ok": False,
+            "error": "Request body is too large.",
+        })
+
+    try:
+        payload = json.loads(handler.rfile.read(length))
+    except (ValueError, UnicodeError):
+        return None, (400, {
+            "ok": False,
+            "error": "Invalid JSON request.",
+        })
+    return payload, None
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "HAResilienceDashboard/1.1"
+    server_version = "HAResilienceDashboard/1.2"
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        _, settings, session = request_context(self)
+        if settings is None:
+            self.send_json(503, {
+                "ok": False,
+                "error": "Configuration unavailable.",
+            })
+            return
+
+        if settings["enabled"]:
+            if path == "/login":
+                if session is None:
+                    self.serve_static(path)
+                else:
+                    self.redirect("/")
+                return
+            if path not in PUBLIC_PATHS and session is None:
+                if path.startswith("/api/"):
+                    self.send_json(401, {
+                        "ok": False,
+                        "auth_required": True,
+                        "error": "Authentication required.",
+                    })
+                elif path in STATIC_ROUTES or path == "/":
+                    self.redirect("/login")
+                else:
+                    self.send_error(404)
+                return
+        elif path == "/login":
+            self.redirect("/")
+            return
 
         if path == "/api/status":
-            self.send_status()
+            self.send_status(settings, session)
             return
 
         if path == "/api/control":
@@ -1517,12 +1800,14 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
 
-        route = STATIC_ROUTES.get(path)
-        if route is None:
+        if path not in STATIC_ROUTES:
             self.send_error(404)
             return
 
-        filename, content_type = route
+        self.serve_static(path)
+
+    def serve_static(self, path):
+        filename, content_type = STATIC_ROUTES[path]
         try:
             body = (DASHBOARD_DIR / filename).read_bytes()
         except OSError:
@@ -1532,11 +1817,18 @@ class Handler(BaseHTTPRequestHandler):
 
         self.respond(200, content_type, body)
 
-    def send_status(self):
+    def send_status(self, settings, session):
         try:
-            body = json.dumps(
-                collect_status(), separators=(",", ":")
-            ).encode()
+            data = collect_status()
+            if settings["enabled"]:
+                data.get("control", {}).pop("token", None)
+            data["auth"] = {
+                "enabled": settings["enabled"],
+                "user": session["username"] if session else None,
+                "role": session["role"] if session else None,
+                "csrf": session["csrf"] if session else None,
+            }
+            body = json.dumps(data, separators=(",", ":")).encode()
         except Exception:
             logging.exception("Status collection failed")
             body = json.dumps({
@@ -1548,22 +1840,35 @@ class Handler(BaseHTTPRequestHandler):
 
         self.respond(200, "application/json", body)
 
-    def send_json(self, status, payload):
+    def send_json(self, status, payload, headers=None):
         body = json.dumps(payload, separators=(",", ":")).encode()
-        self.respond(status, "application/json", body)
+        self.respond(status, "application/json", body, headers=headers)
 
-    def respond(self, status, content_type, body):
+    def redirect(self, location):
+        self.respond(
+            302, "text/plain; charset=utf-8", b"", {"Location": location}
+        )
+
+    def respond(self, status, content_type, body, headers=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
         self.send_header("Content-Length", str(len(body)))
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
+        if path == "/api/login":
+            self.handle_login()
+            return
+        if path == "/api/logout":
+            self.handle_logout()
+            return
         if path == "/api/control":
             self.handle_control()
             return
@@ -1573,63 +1878,189 @@ class Handler(BaseHTTPRequestHandler):
             "error": "Read-only endpoint.",
         })
 
+    def handle_login(self):
+        if not origin_ok(self):
+            self.send_json(403, {
+                "ok": False,
+                "error": "Cross-origin login request refused.",
+            })
+            return
+        _, settings, _ = request_context(self)
+        if settings is None:
+            self.send_json(503, {
+                "ok": False,
+                "error": "Configuration unavailable.",
+            })
+            return
+        if not settings["enabled"]:
+            self.send_json(404, {
+                "ok": False,
+                "error": "Authentication is not enabled.",
+            })
+            return
+
+        payload, error = read_json_body(self, LOGIN_MAX_BODY)
+        if error is not None:
+            self.send_json(*error)
+            return
+        if not isinstance(payload, dict):
+            self.send_json(400, {
+                "ok": False,
+                "error": "Login request must be a JSON object.",
+            })
+            return
+
+        source = self.client_address[0]
+        retry = login_retry_after(source)
+        if retry:
+            self.send_json(429, {
+                "ok": False,
+                "error": "Too many failed login attempts.",
+                "retry_after": retry,
+            })
+            return
+
+        record = auth.load_record(settings["file"])
+        if record is None:
+            logging.error(
+                "Dashboard credential file is missing or invalid: %s",
+                settings["file"],
+            )
+            self.send_json(503, {
+                "ok": False,
+                "error": "Authentication is not configured correctly.",
+            })
+            return
+
+        username = payload.get("username")
+        password = payload.get("password")
+        if not isinstance(username, str) or not isinstance(password, str):
+            self.send_json(400, {
+                "ok": False,
+                "error": "Username and password are required.",
+            })
+            return
+
+        username_ok = constant_time_equal(username, record["username"])
+        password_ok = auth.verify_password(record, password)
+        if not (username_ok and password_ok):
+            record_login_failure(source)
+            self.send_json(401, {
+                "ok": False,
+                "error": "Invalid username or password.",
+            })
+            return
+
+        clear_login_failures(source)
+        sid, session = create_session(
+            record["username"], settings["session_timeout"]
+        )
+        self.send_json(
+            200,
+            {
+                "ok": True,
+                "user": session["username"],
+                "role": session["role"],
+            },
+            headers={"Set-Cookie": session_cookie(sid, settings)},
+        )
+
+    def handle_logout(self):
+        if not origin_ok(self):
+            self.send_json(403, {
+                "ok": False,
+                "error": "Cross-origin logout request refused.",
+            })
+            return
+        _, settings, session = request_context(self)
+        if settings is None:
+            self.send_json(503, {
+                "ok": False,
+                "error": "Configuration unavailable.",
+            })
+            return
+        if not settings["enabled"]:
+            self.send_json(404, {
+                "ok": False,
+                "error": "Authentication is not enabled.",
+            })
+            return
+        if session is None:
+            self.send_json(401, {
+                "ok": False,
+                "auth_required": True,
+                "error": "Authentication required.",
+            })
+            return
+        if not csrf_matches(
+            session, self.headers.get("X-CSRF-Token", "")
+        ):
+            self.send_json(403, {
+                "ok": False,
+                "error": "Missing or invalid CSRF token.",
+            })
+            return
+
+        sid = cookie_value(
+            self.headers.get("Cookie", ""), SESSION_COOKIE
+        )
+        delete_session(sid)
+        self.send_json(
+            200,
+            {"ok": True},
+            headers={"Set-Cookie": cleared_session_cookie(settings)},
+        )
+
     def handle_control(self):
-        origin = self.headers.get("Origin")
-        if origin:
-            host = self.headers.get("Host", "")
-            allowed = {f"http://{host}", f"https://{host}"}
-            if origin not in allowed:
+        if not origin_ok(self):
+            self.send_json(403, {
+                "ok": False,
+                "error": "Cross-origin control request refused.",
+            })
+            return
+
+        config, settings, session = request_context(self)
+        if settings is None:
+            self.send_json(503, {
+                "ok": False,
+                "error": "Configuration unavailable.",
+            })
+            return
+
+        if settings["enabled"]:
+            if session is None:
+                self.send_json(401, {
+                    "ok": False,
+                    "auth_required": True,
+                    "error": "Authentication required.",
+                })
+                return
+            if session["role"] != "operator":
                 self.send_json(403, {
                     "ok": False,
-                    "error": "Cross-origin control request refused.",
+                    "error": "This account cannot control services.",
+                })
+                return
+            if not csrf_matches(
+                session, self.headers.get("X-CSRF-Token", "")
+            ):
+                self.send_json(403, {
+                    "ok": False,
+                    "error": "Missing or invalid CSRF token.",
+                })
+                return
+        else:
+            token = self.headers.get("X-HA-Control-Token", "")
+            if not constant_time_equal(token, CONTROL_TOKEN):
+                self.send_json(403, {
+                    "ok": False,
+                    "error": "Missing or invalid control token.",
                 })
                 return
 
-        token = self.headers.get("X-HA-Control-Token", "")
-        if not secrets.compare_digest(token, CONTROL_TOKEN):
-            self.send_json(403, {
-                "ok": False,
-                "error": "Missing or invalid control token.",
-            })
-            return
-
-        content_type = (
-            self.headers.get("Content-Type", "")
-            .split(";", 1)[0]
-            .strip()
-            .lower()
-        )
-        if content_type != "application/json":
-            self.send_json(415, {
-                "ok": False,
-                "error": "Control requests must be JSON.",
-            })
-            return
-
-        try:
-            length = int(self.headers.get("Content-Length", ""))
-        except ValueError:
-            length = 0
-        if length <= 0:
-            self.send_json(400, {
-                "ok": False,
-                "error": "A JSON request body is required.",
-            })
-            return
-        if length > CONTROL_MAX_BODY:
-            self.send_json(413, {
-                "ok": False,
-                "error": "Control request body is too large.",
-            })
-            return
-
-        try:
-            payload = json.loads(self.rfile.read(length))
-        except (ValueError, UnicodeError):
-            self.send_json(400, {
-                "ok": False,
-                "error": "Invalid JSON control request.",
-            })
+        payload, error = read_json_body(self, CONTROL_MAX_BODY)
+        if error is not None:
+            self.send_json(*error)
             return
 
         if not CONTROL_LOCK.acquire(blocking=False):
@@ -1640,9 +2071,11 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         try:
-            config = read_config()
             status, response = perform_control(
-                config, payload, self.client_address[0]
+                config,
+                payload,
+                self.client_address[0],
+                user=session["username"] if session else None,
             )
         except Exception:
             logging.exception("Control request failed")

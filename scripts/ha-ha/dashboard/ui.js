@@ -1,7 +1,10 @@
-import { postControl } from "./api.js";
+import { postControl, postLogout } from "./api.js";
 
 let controlToken = null;
+let csrfToken = null;
 let controlsEnabled = false;
+let authEnabled = false;
+let logoutWired = false;
 
 function statusClass(value) {
   const name = String(value ?? "UNKNOWN")
@@ -196,6 +199,7 @@ async function submitControlDialog(event) {
       service: state.control.service || "home_assistant",
       check: state.check.id,
       action,
+      csrf: csrfToken,
       token: controlToken,
     });
     let verb = action === "start" ? "Started" : "Stopped";
@@ -347,9 +351,44 @@ function renderEvents(container, events) {
   }
 }
 
+async function logout() {
+  const button = document.getElementById("logout-button");
+  if (button) button.disabled = true;
+  try {
+    await postLogout(csrfToken);
+    window.location = "/login";
+  } catch (error) {
+    if (button) button.disabled = false;
+    setControlMessage(`Sign out failed: ${error.message}`, true);
+  }
+}
+
+function wireLogout() {
+  if (logoutWired) return;
+  const button = document.getElementById("logout-button");
+  if (!button) return;
+  button.addEventListener("click", logout);
+  logoutWired = true;
+}
+
 export function renderStatus(data, refresh) {
   controlsEnabled = Boolean(data.control?.enabled);
   controlToken = data.control?.token || null;
+  authEnabled = Boolean(data.auth?.enabled);
+  csrfToken = data.auth?.csrf || null;
+
+  const sessionBar = document.getElementById("session-bar");
+  if (sessionBar) {
+    sessionBar.hidden = !authEnabled;
+    if (authEnabled) {
+      const user = document.getElementById("session-user");
+      if (user) {
+        user.textContent =
+          `${data.auth.user || "unknown"} (${data.auth.role || "unknown"})`;
+      }
+      wireLogout();
+    }
+  }
 
   const sub = document.querySelector(".sub");
   if (sub) {

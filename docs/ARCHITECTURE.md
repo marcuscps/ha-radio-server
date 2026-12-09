@@ -240,7 +240,19 @@ Controls are deliberately narrow:
 - When the radio collector is fresh, a radio owner that differs from the HA owner, or an inconsistent radio record, is refused.
 - The current app state is re-probed before the call. An indeterminate state is never toggled blindly, and an app that is already in the requested state is reported without a service call.
 - Requests must be same-origin JSON with the per-process control token from `/api/status` in the `X-HA-Control-Token` header. A global lock allows one control action at a time.
-- Each call is appended to `/var/lib/ha-resilience/control-audit.jsonl` with the source address, side, add-on, action and result.
+- Each call is appended to `/var/lib/ha-resilience/control-audit.jsonl` with the source address, signed-in user (when authentication is enabled), side, add-on, action and result.
+
+#### Dashboard authentication
+
+Sign-in is a server-side feature of `web.py`, not a client-side gate. It is disabled unless `ha.auth_enabled` is `true`, so an existing deployment keeps working after an upgrade. The outer firewall ACL remains the primary network boundary.
+
+- `ha.auth_file` (default `/etc/ha-ha/auth.json`) stores one operator record: a username and a PBKDF2-HMAC-SHA256 hash with a per-record salt and iteration count. The plaintext password is never stored. Create or replace the record with `scripts/ha-ha/set-password.py`; install the file as `root:ha-monitor`, mode `0640`.
+- Sessions live only in the `ha-ha-web` process. The `ha_session` cookie is `HttpOnly`, `SameSite=Strict` and `Path=/`; add `Secure` with `ha.cookie_secure` when the dashboard is served over HTTPS. Session lifetime is `ha.session_timeout_seconds` (default 43200, accepted range 300-604800) and is refreshed on each authenticated request.
+- A successful sign-in returns a per-session CSRF token in `/api/status`. Controls and logout require it in the `X-CSRF-Token` header, and all state-changing requests are same-origin JSON.
+- Five failed sign-ins from one source within five minutes lock that source out with an HTTP 429 and `retry_after`; a successful sign-in clears the counter. Failures are not counted per username, so lockout cannot be used to confirm whether an account exists.
+- When authentication is enabled and the credential file is missing or unusable, `/api/login` returns 503 and no session can be created. The dashboard fails closed rather than disabling authentication.
+- `/api/status` omits the per-process control token whenever authentication is enabled; the control path uses the session and CSRF token instead. The `X-HA-Control-Token` fallback remains only for deployments that deliberately keep authentication disabled.
+- Every page and API path except the login page and its assets requires a session. Unauthenticated navigations are redirected to `/login`; unauthenticated API calls receive 401.
 
 The control token path is `ha.control_token_file`, defaulting to `ha.token_file`. It must belong to a Home Assistant admin user; a token that can read entity states is not necessarily allowed to call Supervisor services. `install.sh` warns if the token is missing or unreadable when controls are enabled. Enabling controls does not enable host switching, failover or radio ownership changes; those remain manual operations outside this page.
 
@@ -368,7 +380,8 @@ The dashboard runs as `ha-ha-web.service`:
 - Dashboard firewall source: rendered from `config/templates/ha-ha/ha-dashboard.nft`; installed as `/etc/ha-dashboard.nft`.
 - The firewall allows loopback, the sources in `endpoints.dashboard_clients` (which defaults to the two NPM addresses), and always the VPN client network `192.168.3.0/24`. Set `dashboard_clients` in `DEFS.json` to allow additional direct management access; the VPN network is appended by the generator and cannot be removed.
 - The page loads only same-origin HTML, CSS and ES modules. The Content-Security-Policy disallows inline scripts and styles.
-- `POST` is rejected with HTTP 405 except for `POST /api/control`, which is available only when `ha.controls_enabled` is true. That endpoint can start or stop the configured HA radio apps on the active side and cannot switch hosts, failover, or change radio ownership.
+- `POST` is rejected with HTTP 405 except for `/api/login`, `/api/logout` and `/api/control`. Control is available only when `ha.controls_enabled` is true; it can start or stop the configured HA radio apps on the active side and cannot switch hosts, failover, or change radio ownership.
+- When `ha.auth_enabled` is true, the credential file is `/etc/ha-ha/auth.json` by default, owned `root:ha-monitor` with mode `0640`. `install.sh` refuses to install with authentication enabled if that file is missing or unreadable by `ha-monitor`. Create it with `sudo python3 /opt/ha-ha/set-password.py` (or the repository copy before the first authenticated install).
 
 On the radio server, `sudo ./install.sh` renders configuration from `config/DEFS.json`, installs the dashboard, monitor, generated configuration, radio scripts and systemd units, and restarts only the HA dashboard services. It installs radio-side files without activating them: it never restarts ser2net or radio-guard and never runs `radio-guard-init`, because that resets the recorded radio owner.
 

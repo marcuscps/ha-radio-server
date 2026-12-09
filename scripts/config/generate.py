@@ -46,6 +46,8 @@ OPTIONAL_KEYS = {
         "token_file", "control_token_file", "controls_enabled",
         "zigbee2mqtt_entity", "otbr_entity",
         "zigbee2mqtt_addon", "otbr_addon",
+        "auth_enabled", "auth_file", "cookie_secure",
+        "session_timeout_seconds",
     },
 }
 
@@ -56,6 +58,10 @@ HA_DEFAULTS = {
     "otbr_entity": "binary_sensor.openthread_border_router_running",
     "zigbee2mqtt_addon": "45df7312_zigbee2mqtt",
     "otbr_addon": "core_openthread_border_router",
+    "auth_enabled": False,
+    "auth_file": "/etc/ha-ha/auth.json",
+    "cookie_secure": False,
+    "session_timeout_seconds": 43200,
 }
 
 ENTITY_ID = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
@@ -78,7 +84,7 @@ def validate_ha(ha):
     if not set(ha) <= OPTIONAL_KEYS["ha"]:
         fail("Invalid keys in definitions section: ha")
 
-    for key in ("token_file", "control_token_file"):
+    for key in ("token_file", "control_token_file", "auth_file"):
         token_file = ha.get(key)
         if token_file is not None:
             if not isinstance(token_file, str) or not token_file.startswith("/"):
@@ -86,11 +92,18 @@ def validate_ha(ha):
             if any(char in token_file for char in ",\r\n"):
                 fail(f"ha.{key} contains unsafe characters")
 
-    controls_enabled = ha.get("controls_enabled")
-    if controls_enabled is not None and not isinstance(
-        controls_enabled, bool
+    for key in ("controls_enabled", "auth_enabled", "cookie_secure"):
+        value = ha.get(key)
+        if value is not None and not isinstance(value, bool):
+            fail(f"ha.{key} must be true or false")
+
+    session_timeout = ha.get("session_timeout_seconds")
+    if session_timeout is not None and (
+        isinstance(session_timeout, bool)
+        or not isinstance(session_timeout, int)
+        or not 300 <= session_timeout <= 604800
     ):
-        fail("ha.controls_enabled must be true or false")
+        fail("ha.session_timeout_seconds must be 300-604800 seconds")
 
     for key in ("zigbee2mqtt_entity", "otbr_entity"):
         entity = ha.get(key)

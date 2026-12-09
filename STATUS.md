@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 7 December 2026
+Last updated: 9 December 2026
 
 This document distinguishes observed facts from planned work. It is not evidence that untested failover behaviour works.
 
@@ -59,6 +59,7 @@ The dashboard also reports observed infrastructure ownership:
 - The top Ownership panel shows the controller's state, the effective owner and whether it is `recorded` or `observed`, the last controller update and the last radio check. When the controller has no owner, the effective owner is inferred from the HA VIP and radio status only when both agree.
 - Home Assistant shows Zigbee2MQTT and OTBR app checks as pills on the HA row. A running HA with either app stopped is `DEGRADED`, not `HEALTHY`, and the Host summary inherits that state.
 - When `ha.controls_enabled` is `true`, the pills on the active HA side become start/stop buttons. A dialog shows the current state and one action button: Stop while running, Start while stopped. Stopping an app requires typing its name. Actions are limited to the active side, require a fresh radio owner that agrees with the HA VIP owner, and are written to `/var/lib/ha-resilience/control-audit.jsonl`. Host switching, failover and radio ownership changes remain unavailable.
+- When `ha.auth_enabled` is `true`, the dashboard requires a local sign-in before any page or API request. One operator record is stored as a salted PBKDF2 hash in `/etc/ha-ha/auth.json`; sessions are in-process, the cookie is `HttpOnly`/`SameSite=Strict`, and controls require a per-session CSRF token. Sign-in fails closed if the credential file is missing, and `/api/status` stops exposing the per-process control token.
 - HA and NPM VIP ownership is inferred from ARP/neighbour MAC comparison, not from a control path. It reports the detected side and MAC, and flags a side that disagrees with the recorded owner.
 - Radio ownership is published by the root `ha-radio-status.timer`, which runs `radio-ownerctl status --json` every 10 seconds and writes `/var/lib/ha-resilience/radio-status.json` for the unprivileged dashboard.
 - Neither path can acquire, release or transfer ownership.
@@ -139,6 +140,7 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [x] Generic HTTP, TCP and DNS service probes.
 - [x] Home Assistant Zigbee2MQTT and OTBR app checks with a `DEGRADED` health state.
 - [x] Confirmed active-side Zigbee2MQTT and OTBR start/stop controls, disabled by default and audited.
+- [x] Local operator sign-in for the dashboard with salted password hashes, in-process sessions and CSRF-protected controls, disabled by default (implemented; deployment not yet verified).
 - [x] Read-only host probe agent for Proxmox and NAS container, LXC, systemd, process and ping state.
 - [x] Static dashboard assets with a service health and ownership view, read-only unless controls are enabled.
 - [x] Read-only VIP ownership detection by ARP/neighbour MAC comparison.

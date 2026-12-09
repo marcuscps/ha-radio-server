@@ -91,12 +91,46 @@ fi
 echo "==> Ensuring the resilience state directory exists"
 install -d -o ha-monitor -g ha-monitor -m 0755 /var/lib/ha-resilience
 
+echo "==> Checking dashboard authentication"
+HA_AUTH_ENABLED=$(python3 -c \
+    'import json,sys; print(json.load(open(sys.argv[1])).get("ha", {}).get("auth_enabled", False))' \
+    "$OUT/opt/ha-ha/config.json")
+HA_AUTH_FILE=$(python3 -c \
+    'import json,sys; print(json.load(open(sys.argv[1])).get("ha", {}).get("auth_file", ""))' \
+    "$OUT/opt/ha-ha/config.json")
+HA_COOKIE_SECURE=$(python3 -c \
+    'import json,sys; print(json.load(open(sys.argv[1])).get("ha", {}).get("cookie_secure", False))' \
+    "$OUT/opt/ha-ha/config.json")
+if [ "$HA_AUTH_ENABLED" = "True" ]; then
+    if [ -z "$HA_AUTH_FILE" ] || [ ! -f "$HA_AUTH_FILE" ]; then
+        echo "ERROR: Dashboard authentication is enabled but $HA_AUTH_FILE is missing." >&2
+        echo "       Create it first with:" >&2
+        echo "       sudo python3 $ROOT/scripts/ha-ha/set-password.py --file $HA_AUTH_FILE" >&2
+        exit 1
+    fi
+    if command -v runuser >/dev/null 2>&1 \
+        && ! runuser -u ha-monitor -- test -r "$HA_AUTH_FILE" 2>/dev/null; then
+        echo "ERROR: $HA_AUTH_FILE is not readable by ha-monitor." >&2
+        echo "       Install it as root:ha-monitor with mode 0640." >&2
+        exit 1
+    fi
+    echo "    Dashboard sign-in is enabled ($HA_AUTH_FILE)"
+    if [ "$HA_COOKIE_SECURE" != "True" ]; then
+        echo "    WARNING: ha.cookie_secure is false." >&2
+        echo "             Enable it when the dashboard is served over HTTPS." >&2
+    fi
+else
+    echo "    Dashboard sign-in is disabled; access relies on the dashboard firewall."
+fi
+
 echo "==> Installing HA dashboard and monitor"
 install -d -m 0755 /opt/ha-ha /opt/ha-ha/dashboard
 install -m 0755 \
     "$ROOT/scripts/ha-ha/web.py" \
     "$ROOT/scripts/ha-ha/monitor.py" \
     "$ROOT/scripts/ha-ha/resilience.py" \
+    "$ROOT/scripts/ha-ha/auth.py" \
+    "$ROOT/scripts/ha-ha/set-password.py" \
     /opt/ha-ha/
 install -m 0644 "$ROOT"/scripts/ha-ha/dashboard/* /opt/ha-ha/dashboard/
 install -o root -g ha-monitor -m 0640 \
@@ -220,6 +254,10 @@ Radio-side files were installed but NOT activated:
 Do not restart ser2net or radio-guard as part of a routine deployment:
 radio-guard-init resets the recorded radio owner to null. Apply radio-side
 changes deliberately during a maintenance window.
+
+Set or replace the dashboard password with:
+  sudo python3 /opt/ha-ha/set-password.py
+Then set ha.auth_enabled to true in DEFS.json and reinstall.
 
 /etc/nftables.conf was not modified.
 EOF
