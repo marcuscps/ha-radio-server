@@ -1664,6 +1664,43 @@ class DashboardAuthTests(unittest.TestCase):
             settings["session_timeout"], web.SESSION_TIMEOUT
         )
 
+    def test_tls_settings_defaults(self):
+        settings = web.tls_settings({})
+
+        self.assertFalse(settings["enabled"])
+        self.assertEqual(settings["cert_file"], web.TLS_CERT_FILE)
+        self.assertEqual(settings["key_file"], web.TLS_KEY_FILE)
+
+    def test_tls_settings_accepts_configured_values(self):
+        settings = web.tls_settings({
+            "ha": {
+                "tls_enabled": True,
+                "tls_cert_file": "/etc/ha-ha/tls/custom.crt",
+                "tls_key_file": "/etc/ha-ha/tls/custom.key",
+            }
+        })
+
+        self.assertTrue(settings["enabled"])
+        self.assertEqual(
+            settings["cert_file"], "/etc/ha-ha/tls/custom.crt"
+        )
+        self.assertEqual(
+            settings["key_file"], "/etc/ha-ha/tls/custom.key"
+        )
+
+    def test_tls_settings_falls_back_for_invalid_paths(self):
+        settings = web.tls_settings({
+            "ha": {
+                "tls_enabled": True,
+                "tls_cert_file": "relative.crt",
+                "tls_key_file": "relative.key",
+            }
+        })
+
+        self.assertTrue(settings["enabled"])
+        self.assertEqual(settings["cert_file"], web.TLS_CERT_FILE)
+        self.assertEqual(settings["key_file"], web.TLS_KEY_FILE)
+
     def test_session_is_valid_until_it_expires(self):
         sid, _ = web.create_session("admin", 60, now=1000)
 
@@ -1955,7 +1992,8 @@ class ControlHandlerTests(unittest.TestCase):
             return_value={"control": {"token": "secret", "enabled": True}},
         ):
             web.Handler.send_status(
-                handler, web.auth_settings({"ha": {"auth_enabled": True}}),
+                handler, {"ha": {"auth_enabled": True}},
+                web.auth_settings({"ha": {"auth_enabled": True}}),
                 session,
             )
 
@@ -1964,6 +2002,7 @@ class ControlHandlerTests(unittest.TestCase):
         self.assertEqual(payload["auth"]["user"], "admin")
         self.assertEqual(payload["auth"]["role"], "operator")
         self.assertEqual(payload["auth"]["csrf"], session["csrf"])
+        self.assertFalse(payload["tls"]["enabled"])
 
     def test_status_keeps_the_control_token_when_auth_is_disabled(self):
         handler = self.FakeHandler({})
@@ -1973,13 +2012,25 @@ class ControlHandlerTests(unittest.TestCase):
             return_value={"control": {"token": "secret", "enabled": True}},
         ):
             web.Handler.send_status(
-                handler, web.auth_settings({}), None
+                handler, {}, web.auth_settings({}), None
             )
 
         payload = handler.response[1]
         self.assertEqual(payload["control"]["token"], "secret")
         self.assertFalse(payload["auth"]["enabled"])
         self.assertIsNone(payload["auth"]["user"])
+
+    def test_status_reports_tls_enabled(self):
+        handler = self.FakeHandler({})
+        config = {"ha": {"tls_enabled": True}}
+        with patch.object(
+            web, "collect_status", return_value={"control": {}}
+        ):
+            web.Handler.send_status(
+                handler, config, web.auth_settings(config), None
+            )
+
+        self.assertTrue(handler.response[1]["tls"]["enabled"])
 
     def auth_config(self, cookie_secure=False):
         directory = tempfile.TemporaryDirectory()

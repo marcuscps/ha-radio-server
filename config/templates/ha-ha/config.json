@@ -35,7 +35,10 @@
     "auth_enabled": {{ha.auth_enabled}},
     "auth_file": "{{ha.auth_file}}",
     "cookie_secure": {{ha.cookie_secure}},
-    "session_timeout_seconds": {{ha.session_timeout_seconds}}
+    "session_timeout_seconds": {{ha.session_timeout_seconds}},
+    "tls_enabled": {{ha.tls_enabled}},
+    "tls_cert_file": "{{ha.tls_cert_file}}",
+    "tls_key_file": "{{ha.tls_key_file}}"
   },
   "services": [
     {

@@ -239,6 +239,62 @@ class DefinitionsTests(unittest.TestCase):
             values["ha.session_timeout_seconds"], 43200
         )
 
+        self.assertFalse(values["ha.tls_enabled"])
+        self.assertEqual(
+            values["ha.tls_cert_file"], "/etc/ha-ha/tls/server.crt"
+        )
+        self.assertEqual(
+            values["ha.tls_key_file"], "/etc/ha-ha/tls/server.key"
+        )
+
+    def test_ha_tls_file_must_be_absolute(self):
+        for key in ("tls_cert_file", "tls_key_file"):
+            definitions = self.valid_definitions()
+            definitions["ha"][key] = "relative/cert"
+
+            with self.assertRaises(ValueError):
+                generate.validate(definitions)
+
+    def test_ha_tls_enabled_must_be_boolean(self):
+        definitions = self.valid_definitions()
+        definitions["ha"]["tls_enabled"] = "yes"
+
+        with self.assertRaises(ValueError):
+            generate.validate(definitions)
+
+    def test_ha_tls_requires_secure_cookies(self):
+        definitions = self.valid_definitions()
+        definitions["ha"]["tls_enabled"] = True
+        definitions["ha"]["cookie_secure"] = False
+
+        with self.assertRaises(ValueError):
+            generate.validate(definitions)
+
+    def test_ha_tls_certificate_and_key_must_differ(self):
+        definitions = self.valid_definitions()
+        definitions["ha"]["tls_cert_file"] = "/etc/ha-ha/tls/shared"
+        definitions["ha"]["tls_key_file"] = "/etc/ha-ha/tls/shared"
+
+        with self.assertRaises(ValueError):
+            generate.validate(definitions)
+
+    def test_ha_tls_configuration_is_valid(self):
+        definitions = self.valid_definitions()
+        definitions["ha"]["tls_enabled"] = True
+        definitions["ha"]["cookie_secure"] = True
+
+        generate.validate(definitions)
+        values = generate.values_for(definitions)
+
+        self.assertTrue(values["ha.tls_enabled"])
+        self.assertTrue(values["ha.cookie_secure"])
+
+    def test_ha_secure_cookies_are_allowed_without_local_tls(self):
+        definitions = self.valid_definitions()
+        definitions["ha"]["cookie_secure"] = True
+
+        generate.validate(definitions)
+
     def test_ha_auth_file_must_be_absolute(self):
         definitions = self.valid_definitions()
         definitions["ha"]["auth_file"] = "relative/auth.json"
@@ -367,6 +423,15 @@ class DefinitionsTests(unittest.TestCase):
         self.assertFalse(rendered["ha"]["cookie_secure"])
         self.assertEqual(
             rendered["ha"]["session_timeout_seconds"], 43200
+        )
+        self.assertFalse(rendered["ha"]["tls_enabled"])
+        self.assertEqual(
+            rendered["ha"]["tls_cert_file"],
+            "/etc/ha-ha/tls/server.crt",
+        )
+        self.assertEqual(
+            rendered["ha"]["tls_key_file"],
+            "/etc/ha-ha/tls/server.key",
         )
         self.assertEqual(
             [check["id"] for check in rendered["services"][2]["checks"]],

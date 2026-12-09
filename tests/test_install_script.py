@@ -38,9 +38,11 @@ class InstallScriptTests(unittest.TestCase):
 
         self.assertIn('"$ROOT/scripts/ha-ha/auth.py"', source)
         self.assertIn('"$ROOT/scripts/ha-ha/set-password.py"', source)
+        self.assertIn('"$ROOT/scripts/ha-ha/make-cert.py"', source)
         self.assertIn(
             "Dashboard authentication is enabled but", source
         )
+        self.assertIn("Dashboard TLS is enabled but", source)
 
 
 if __name__ == "__main__":

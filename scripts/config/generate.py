@@ -48,6 +48,7 @@ OPTIONAL_KEYS = {
         "zigbee2mqtt_addon", "otbr_addon",
         "auth_enabled", "auth_file", "cookie_secure",
         "session_timeout_seconds",
+        "tls_enabled", "tls_cert_file", "tls_key_file",
     },
 }
 
@@ -62,6 +63,9 @@ HA_DEFAULTS = {
     "auth_file": "/etc/ha-ha/auth.json",
     "cookie_secure": False,
     "session_timeout_seconds": 43200,
+    "tls_enabled": False,
+    "tls_cert_file": "/etc/ha-ha/tls/server.crt",
+    "tls_key_file": "/etc/ha-ha/tls/server.key",
 }
 
 ENTITY_ID = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
@@ -84,7 +88,10 @@ def validate_ha(ha):
     if not set(ha) <= OPTIONAL_KEYS["ha"]:
         fail("Invalid keys in definitions section: ha")
 
-    for key in ("token_file", "control_token_file", "auth_file"):
+    for key in (
+        "token_file", "control_token_file", "auth_file",
+        "tls_cert_file", "tls_key_file",
+    ):
         token_file = ha.get(key)
         if token_file is not None:
             if not isinstance(token_file, str) or not token_file.startswith("/"):
@@ -92,10 +99,21 @@ def validate_ha(ha):
             if any(char in token_file for char in ",\r\n"):
                 fail(f"ha.{key} contains unsafe characters")
 
-    for key in ("controls_enabled", "auth_enabled", "cookie_secure"):
+    for key in (
+        "controls_enabled", "auth_enabled", "cookie_secure", "tls_enabled",
+    ):
         value = ha.get(key)
         if value is not None and not isinstance(value, bool):
             fail(f"ha.{key} must be true or false")
+
+    if ha.get("tls_enabled") is True and ha.get("cookie_secure") is not True:
+        fail("ha.cookie_secure must be true when ha.tls_enabled is true")
+
+    if (
+        ha.get("tls_cert_file") is not None
+        and ha.get("tls_cert_file") == ha.get("tls_key_file")
+    ):
+        fail("ha.tls_cert_file and ha.tls_key_file must be different")
 
     session_timeout = ha.get("session_timeout_seconds")
     if session_timeout is not None and (

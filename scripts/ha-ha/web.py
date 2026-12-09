@@ -10,6 +10,7 @@ import os
 import secrets
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -52,6 +53,8 @@ LOGIN_MAX_FAILURES = 5
 LOGIN_FAILURE_WINDOW = 5 * 60
 LOGIN_MAX_BODY = 4096
 PUBLIC_PATHS = {"/login", "/login.js", "/styles.css"}
+TLS_CERT_FILE = "/etc/ha-ha/tls/server.crt"
+TLS_KEY_FILE = "/etc/ha-ha/tls/server.key"
 
 STATIC_ROUTES = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -425,6 +428,23 @@ def auth_settings(config):
         "file": auth_file,
         "cookie_secure": ha.get("cookie_secure") is True,
         "session_timeout": timeout,
+    }
+
+
+def tls_settings(config):
+    """Return the dashboard TLS settings."""
+    ha = ha_settings(config)
+
+    def absolute(key, default):
+        value = ha.get(key)
+        if not isinstance(value, str) or not value.startswith("/"):
+            return default
+        return value
+
+    return {
+        "enabled": ha.get("tls_enabled") is True,
+        "cert_file": absolute("tls_cert_file", TLS_CERT_FILE),
+        "key_file": absolute("tls_key_file", TLS_KEY_FILE),
     }
 
 
@@ -1758,7 +1778,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
-        _, settings, session = request_context(self)
+        config, settings, session = request_context(self)
         if settings is None:
             self.send_json(503, {
                 "ok": False,
@@ -1790,7 +1810,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/status":
-            self.send_status(settings, session)
+            self.send_status(config, settings, session)
             return
 
         if path == "/api/control":
@@ -1817,7 +1837,7 @@ class Handler(BaseHTTPRequestHandler):
 
         self.respond(200, content_type, body)
 
-    def send_status(self, settings, session):
+    def send_status(self, config, settings, session):
         try:
             data = collect_status()
             if settings["enabled"]:
@@ -1828,6 +1848,7 @@ class Handler(BaseHTTPRequestHandler):
                 "role": session["role"] if session else None,
                 "csrf": session["csrf"] if session else None,
             }
+            data["tls"] = {"enabled": tls_settings(config)["enabled"]}
             body = json.dumps(data, separators=(",", ":")).encode()
         except Exception:
             logging.exception("Status collection failed")
@@ -2101,16 +2122,43 @@ def main():
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s")
 
+    try:
+        settings = tls_settings(read_config())
+    except Exception:
+        logging.exception("Unable to read dashboard configuration")
+        return 1
+
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
-    logging.info("Dashboard listening on %s:%s", args.host, args.port)
+
+    if settings["enabled"]:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        try:
+            context.load_cert_chain(
+                certfile=settings["cert_file"],
+                keyfile=settings["key_file"],
+            )
+            server.socket = context.wrap_socket(
+                server.socket, server_side=True
+            )
+        except (OSError, ssl.SSLError) as error:
+            logging.error("Unable to start HTTPS: %s", error)
+            server.server_close()
+            return 1
+
+    scheme = "https" if settings["enabled"] else "http"
+    logging.info(
+        "Dashboard listening on %s://%s:%s", scheme, args.host, args.port
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

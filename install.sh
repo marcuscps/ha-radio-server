@@ -123,6 +123,58 @@ else
     echo "    Dashboard sign-in is disabled; access relies on the dashboard firewall."
 fi
 
+echo "==> Checking dashboard TLS"
+HA_TLS_ENABLED=$(python3 -c \
+    'import json,sys; print(json.load(open(sys.argv[1])).get("ha", {}).get("tls_enabled", False))' \
+    "$OUT/opt/ha-ha/config.json")
+HA_TLS_CERT_FILE=$(python3 -c \
+    'import json,sys; print(json.load(open(sys.argv[1])).get("ha", {}).get("tls_cert_file", ""))' \
+    "$OUT/opt/ha-ha/config.json")
+HA_TLS_KEY_FILE=$(python3 -c \
+    'import json,sys; print(json.load(open(sys.argv[1])).get("ha", {}).get("tls_key_file", ""))' \
+    "$OUT/opt/ha-ha/config.json")
+if [ "$HA_TLS_ENABLED" = "True" ]; then
+    if [ -z "$HA_TLS_CERT_FILE" ] || [ ! -f "$HA_TLS_CERT_FILE" ]; then
+        echo "ERROR: Dashboard TLS is enabled but the certificate is missing:" >&2
+        echo "       ${HA_TLS_CERT_FILE:-<not configured>}" >&2
+        echo "       Create it first with:" >&2
+        echo "       sudo python3 $ROOT/scripts/ha-ha/make-cert.py --ip <server-ip>" >&2
+        exit 1
+    fi
+    if [ -z "$HA_TLS_KEY_FILE" ] || [ ! -f "$HA_TLS_KEY_FILE" ]; then
+        echo "ERROR: Dashboard TLS is enabled but the private key is missing:" >&2
+        echo "       ${HA_TLS_KEY_FILE:-<not configured>}" >&2
+        echo "       Create it first with:" >&2
+        echo "       sudo python3 $ROOT/scripts/ha-ha/make-cert.py --ip <server-ip>" >&2
+        exit 1
+    fi
+    for file in "$HA_TLS_CERT_FILE" "$HA_TLS_KEY_FILE"; do
+        if command -v runuser >/dev/null 2>&1 \
+            && ! runuser -u ha-monitor -- test -r "$file" 2>/dev/null; then
+            echo "ERROR: $file is not readable by ha-monitor." >&2
+            echo "       Install it as root:ha-monitor and make the key mode 0640." >&2
+            exit 1
+        fi
+    done
+    TLS_KEY_MODE=$(stat -c %a "$HA_TLS_KEY_FILE" 2>/dev/null || echo "")
+    case "$TLS_KEY_MODE" in
+        *4|*5|*6|*7)
+            echo "    WARNING: the TLS private key is readable by other users (mode $TLS_KEY_MODE)." >&2
+            echo "             Use mode 0640 and group ha-monitor." >&2
+            ;;
+    esac
+    if [ "$HA_COOKIE_SECURE" != "True" ]; then
+        echo "    WARNING: TLS is enabled but ha.cookie_secure is false." >&2
+        echo "             Session cookies could be sent over plain HTTP." >&2
+    fi
+    echo "    Dashboard TLS is enabled ($HA_TLS_CERT_FILE)"
+else
+    echo "    Dashboard TLS is disabled."
+    if [ "$HA_COOKIE_SECURE" = "True" ]; then
+        echo "    Secure cookies are enabled; a TLS reverse proxy must front the dashboard."
+    fi
+fi
+
 echo "==> Installing HA dashboard and monitor"
 install -d -m 0755 /opt/ha-ha /opt/ha-ha/dashboard
 install -m 0755 \
@@ -131,6 +183,7 @@ install -m 0755 \
     "$ROOT/scripts/ha-ha/resilience.py" \
     "$ROOT/scripts/ha-ha/auth.py" \
     "$ROOT/scripts/ha-ha/set-password.py" \
+    "$ROOT/scripts/ha-ha/make-cert.py" \
     /opt/ha-ha/
 install -m 0644 "$ROOT"/scripts/ha-ha/dashboard/* /opt/ha-ha/dashboard/
 install -o root -g ha-monitor -m 0640 \
@@ -258,6 +311,12 @@ changes deliberately during a maintenance window.
 Set or replace the dashboard password with:
   sudo python3 /opt/ha-ha/set-password.py
 Then set ha.auth_enabled to true in DEFS.json and reinstall.
+
+Create or replace the dashboard TLS certificate with:
+  sudo python3 /opt/ha-ha/make-cert.py --ip <radio-server-ip>
+Then set ha.tls_enabled and ha.cookie_secure to true in DEFS.json and
+reinstall. Clients that do not trust /etc/ha-ha/tls/ca.crt will show a
+certificate warning; the connection is still encrypted.
 
 /etc/nftables.conf was not modified.
 EOF

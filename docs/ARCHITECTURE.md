@@ -254,6 +254,18 @@ Sign-in is a server-side feature of `web.py`, not a client-side gate. It is disa
 - `/api/status` omits the per-process control token whenever authentication is enabled; the control path uses the session and CSRF token instead. The `X-HA-Control-Token` fallback remains only for deployments that deliberately keep authentication disabled.
 - Every page and API path except the login page and its assets requires a session. Unauthenticated navigations are redirected to `/login`; unauthenticated API calls receive 401.
 
+#### Dashboard TLS
+
+TLS is disabled unless `ha.tls_enabled` is `true`. When enabled, `web.py` wraps its listening socket with a TLS context that requires TLS 1.2 or later and fails closed if the certificate or key cannot be loaded.
+
+- `scripts/ha-ha/make-cert.py` creates a private CA (`ca.crt`, `ca.key`) and a server certificate (`server.crt`, `server.key`) under `/etc/ha-ha/tls`. The server certificate includes the requested DNS names and IP addresses as SAN entries; modern browsers ignore the common name for hostname matching.
+- Give the server key to `root:ha-monitor`, mode `0640`, and keep the CA key `root:root`, mode `0600`. `install.sh` refuses to start with TLS enabled when either the certificate or key is missing or unreadable by `ha-monitor`.
+- `ha.cookie_secure` must be `true` when `ha.tls_enabled` is `true`; the generator rejects other combinations.
+- The dashboard accepts only HTTPS on its configured port when TLS is enabled. There is no automatic HTTP-to-HTTPS listener and no plaintext fallback.
+- A client that does not trust `ca.crt` receives a browser warning. The connection is encrypted, but the warning is expected until the CA is installed in that client's trust store. Leaving the CA installed on management devices avoids training users to click through warnings.
+- Certificates are not renewed automatically. Re-run `make-cert.py --force` and reinstall before expiry. Replacing the CA requires updating the CA certificate on every client.
+- If TLS terminates at a reverse proxy instead, leave `ha.tls_enabled` false and set `ha.cookie_secure` true. In that topology the proxy-to-dashboard hop is plaintext unless the dashboard is also given TLS.
+
 The control token path is `ha.control_token_file`, defaulting to `ha.token_file`. It must belong to a Home Assistant admin user; a token that can read entity states is not necessarily allowed to call Supervisor services. `install.sh` warns if the token is missing or unreadable when controls are enabled. Enabling controls does not enable host switching, failover or radio ownership changes; those remain manual operations outside this page.
 
 The `services` list is required and must be non-empty. There is no built-in fallback: a configuration without services is rejected rather than silently monitoring less than intended.
@@ -382,6 +394,7 @@ The dashboard runs as `ha-ha-web.service`:
 - The page loads only same-origin HTML, CSS and ES modules. The Content-Security-Policy disallows inline scripts and styles.
 - `POST` is rejected with HTTP 405 except for `/api/login`, `/api/logout` and `/api/control`. Control is available only when `ha.controls_enabled` is true; it can start or stop the configured HA radio apps on the active side and cannot switch hosts, failover, or change radio ownership.
 - When `ha.auth_enabled` is true, the credential file is `/etc/ha-ha/auth.json` by default, owned `root:ha-monitor` with mode `0640`. `install.sh` refuses to install with authentication enabled if that file is missing or unreadable by `ha-monitor`. Create it with `sudo python3 /opt/ha-ha/set-password.py` (or the repository copy before the first authenticated install).
+- When `ha.tls_enabled` is true, the certificate and key default to `/etc/ha-ha/tls/server.crt` and `/etc/ha-ha/tls/server.key`, owned `root:ha-monitor` (key mode `0640`). `install.sh` refuses to install if either file is missing or unreadable by `ha-monitor`. Create them with `sudo python3 /opt/ha-ha/make-cert.py --ip <radio-server-ip>`, then set `ha.cookie_secure` to true.
 
 On the radio server, `sudo ./install.sh` renders configuration from `config/DEFS.json`, installs the dashboard, monitor, generated configuration, radio scripts and systemd units, and restarts only the HA dashboard services. It installs radio-side files without activating them: it never restarts ser2net or radio-guard and never runs `radio-guard-init`, because that resets the recorded radio owner.
 

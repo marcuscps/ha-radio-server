@@ -41,6 +41,9 @@
     "auth_enabled": false,
     "auth_file": "/etc/ha-ha/auth.json",
     "cookie_secure": false,
-    "session_timeout_seconds": 43200
+    "session_timeout_seconds": 43200,
+    "tls_enabled": false,
+    "tls_cert_file": "/etc/ha-ha/tls/server.crt",
+    "tls_key_file": "/etc/ha-ha/tls/server.key"
   }
 }
