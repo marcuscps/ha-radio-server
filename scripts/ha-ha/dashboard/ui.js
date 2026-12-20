@@ -368,13 +368,59 @@ function rocker(ownership) {
   return control;
 }
 
+function ownerPill(marker) {
+  let suffix = "";
+  if (!marker.owner) suffix = " ?";
+  else if (marker.problem) suffix = " !";
+  const kind = String(marker.kind || marker.label || "owner").toLowerCase();
+  const classes = [
+    "owner-pill",
+    kind,
+    statusClass(marker.status),
+    marker.problem ? "problem" : "",
+  ].filter(Boolean).join(" ");
+  const pill = element("span", classes, `${marker.label || "OWNER"}${suffix}`);
+  const note = marker.note || `${marker.label || "Owner"}: state unavailable.`;
+  pill.title = note;
+  pill.setAttribute("role", "img");
+  pill.setAttribute("aria-label", note);
+  return pill;
+}
+
+function rowMarkers(service) {
+  return [service.vip, service.radio].filter(
+    (marker) => marker && typeof marker === "object",
+  );
+}
+
+function markerWing(service, side) {
+  const wing = element("div", `owner-wing owner-wing-${side}`);
+  for (const marker of rowMarkers(service)) {
+    if (marker.owner === side) wing.append(ownerPill(marker));
+  }
+  return wing;
+}
+
+function rockerCell(service) {
+  const cell = element("div", "rocker-cell");
+  cell.append(rocker(service.ownership));
+  for (const marker of rowMarkers(service)) {
+    if (marker.owner !== "primary" && marker.owner !== "secondary") {
+      cell.append(ownerPill(marker));
+    }
+  }
+  return cell;
+}
+
 function renderServices(container, services, refresh) {
   const header = element("div", "switch-row switch-header");
   header.append(
     element("div", null, ""),
+    element("div", "owner-wing", ""),
     element("div", "switch-cell", "Primary"),
     element("div", null, ""),
     element("div", "switch-cell", "Secondary"),
+    element("div", "owner-wing", ""),
   );
 
   container.replaceChildren(header);
@@ -389,9 +435,11 @@ function renderServices(container, services, refresh) {
     row.setAttribute("role", "row");
     row.append(
       element("div", "switch-label", service.label),
+      markerWing(service, "primary"),
       serviceCell(service.primary, refresh),
-      rocker(service.ownership),
+      rockerCell(service),
       serviceCell(service.secondary, refresh),
+      markerWing(service, "secondary"),
     );
     container.append(row);
     previousRow = row;

@@ -347,7 +347,15 @@ The monitor does not perform failover, fencing, radio ownership changes or VM co
 
 ### Infrastructure verification
 
-The dashboard reports two ownership facts that are observed independently of the controller's recorded state. Both are read-only.
+Observed ownership is shown on the switchboard rows as read-only pills, while the Infrastructure verification panel keeps gateway, interface and the NPM VIP fact that does not yet have its own pill.
+
+**Ownership pills.** The Home Assistant row carries a `VIP` pill and the Host row carries a `RADIO` pill. Both are read-only indicators, not controls.
+
+- The `VIP` pill sits immediately left of the Primary column when the HA VIP MAC is observed on the primary host and immediately right of the Secondary column when it is observed on the secondary host. Its tooltip shows the VIP address, observed side, observed MAC and whether that side matches the controller's recorded owner.
+- If the VIP is missing, unreachable, or its MAC matches neither HA host, the pill moves under the rocker as `VIP ?` in a warning colour and its tooltip explains the problem. If the observed owner differs from the controller's recorded owner, the pill stays on the observed side as `VIP !` in the warning colour.
+- The `RADIO` pill follows the same wing placement from the fresh, consistent recorded radio owner. Its tooltip shows the radio owner, firewall owner IPs, consistency and last check time.
+- If radio status is missing, stale, has collector errors, has no recorded owner, or its firewall owner is inconsistent, the pill moves under the rocker as `RADIO ?` in the warning colour. If a fresh consistent radio owner differs from the controller's recorded host owner, the pill stays on the radio side as `RADIO !` in the warning colour.
+- Unknown and inconsistent pill states are rendered as problems, distinct from the neutral `UNKNOWN` status colour used elsewhere.
 
 **VIP ownership.** The rendered configuration contains a `vips` block:
 
@@ -360,9 +368,9 @@ The dashboard reports two ownership facts that are observed independently of the
 
 The dashboard resolves the VIP's MAC address and each side's MAC address, then reports which side shares the VIP's MAC. The lookup uses `ip neigh show` when available and falls back to `/proc/net/arp`. If the address is not yet in the neighbour cache, it is pinged once and resolved again.
 
-- HA VIP comes from `addresses.ha_vip`; its sides are `addresses.primary_ha` and `addresses.standby_ha`.
-- NPM VIP comes from `endpoints.npm_vip`; its sides are `endpoints.primary_npm` and `endpoints.secondary_npm`.
-- The result shows the detected owner and MAC. An owner that disagrees with the controller's recorded owner for HA, or the component's recorded owner for NPM, is `UNHEALTHY`. An unmatched or unreachable MAC is `UNKNOWN`.
+- HA VIP comes from `addresses.ha_vip`; its sides are `addresses.primary_ha` and `addresses.standby_ha`. It drives the `VIP` pill on the Home Assistant row.
+- NPM VIP comes from `endpoints.npm_vip`; its sides are `endpoints.primary_npm` and `endpoints.secondary_npm`. It remains an Infrastructure verification fact until the same pill treatment is extended to the NPM row.
+- The result shows the detected owner and MAC. An owner that disagrees with the controller's recorded owner for HA, or the component's recorded owner for NPM, is a problem (`UNHEALTHY`). An unmatched or unreachable MAC marks the pill as a problem (`UNKNOWN` with a warning colour).
 
 This is an inference, not proof of exclusivity. It assumes the VIP uses the owning host's normal interface MAC, which is true for a VIP assigned inside a guest or host. Proxy ARP, a shared virtual MAC, or an intermediate router that answers ARP would make the result ambiguous; the dashboard reports the observed MAC so that case is visible.
 
@@ -374,7 +382,7 @@ This is an inference, not proof of exclusivity. It assumes the VIP uses the owni
 - Output: `/var/lib/ha-resilience/radio-status.json`, mode `0644`, owned by root.
 - The payload includes the recorded owner, ser2net states, firewall owner IPs, expected owner IP, consistency result, sessions and any errors.
 
-The dashboard reports the recorded owner and firewall owner IPs. A recorded owner that disagrees with the firewall is `UNHEALTHY`; collector errors or a status file older than 60 seconds are `UNKNOWN`. The collector only calls the existing read-only `status` command; it never acquires, releases or takes over ownership.
+The dashboard reports the recorded owner and firewall owner IPs through the `RADIO` pill on the Host row. A recorded owner that disagrees with the firewall is a problem under the rocker; collector errors, a missing owner or a status file older than 60 seconds are also problem states under the rocker. The collector only calls the existing read-only `status` command; it never acquires, releases or takes over ownership.
 
 **Ownership panel.** The top panel separates recorded from observed ownership.
 

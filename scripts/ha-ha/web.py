@@ -194,6 +194,85 @@ def observed_ha_owner(config):
     return owner if owner in {"primary", "secondary"} else None
 
 
+def controller_side(controller_data):
+    """Return the controller's recorded owner as primary or secondary."""
+    if not isinstance(controller_data, dict):
+        return None
+    owner = controller_data.get("owner")
+    if isinstance(owner, str):
+        owner = owner.strip().lower()
+    return owner if owner in {"primary", "secondary"} else None
+
+
+def vip_marker(result, address, expected_owner=None):
+    """Describe HA VIP ownership as a pill for the Home Assistant row."""
+    expected = (
+        expected_owner
+        if expected_owner in {"primary", "secondary"}
+        else None
+    )
+    owner = None
+    mac = None
+    if isinstance(result, dict):
+        owner = result.get("owner")
+        if owner not in {"primary", "secondary"}:
+            owner = None
+        mac = result.get("mac")
+
+    if owner:
+        mismatch = expected is not None and owner != expected
+        parts = [f"HA VIP {address}", f"observed on {owner}"]
+        if mac:
+            parts[-1] += f" ({mac})"
+        if mismatch:
+            status = "UNHEALTHY"
+            problem = True
+            parts.append(f"problem: expected on {expected}")
+        else:
+            status = "HEALTHY"
+            problem = False
+            parts.append(
+                "matches recorded owner"
+                if expected
+                else "no recorded owner to compare"
+            )
+    else:
+        status = "UNKNOWN"
+        problem = True
+        if result is None:
+            parts = [
+                f"HA VIP {address}",
+                "not detected",
+                "problem: VIP is missing or unreachable",
+            ]
+        elif mac:
+            parts = [
+                f"HA VIP {address}",
+                f"owner unknown ({mac})",
+                "problem: VIP MAC matches neither HA host",
+            ]
+        else:
+            parts = [
+                f"HA VIP {address}",
+                "owner unknown",
+                "problem: VIP was not observed",
+            ]
+        if expected:
+            parts.append(f"expected on {expected}")
+
+    return {
+        "kind": "vip",
+        "label": "VIP",
+        "address": address,
+        "owner": owner,
+        "expected_owner": expected,
+        "mac": mac,
+        "status": status,
+        "problem": problem,
+        "note": " · ".join(parts),
+    }
+
+
 def vip_fact(result, expected_owner=None):
     if not isinstance(result, dict):
         return {"text": "unreachable", "status": "UNKNOWN"}
@@ -335,6 +414,130 @@ def radio_fact():
     if data.get("owner_consistent") is False:
         return {"text": text + " (mismatch)", "status": "UNHEALTHY"}
     return {"text": text, "status": "HEALTHY"}
+
+
+def radio_marker(controller_owner=None):
+    """Describe radio ownership as a pill for the Host row."""
+    if controller_owner not in {"primary", "secondary"}:
+        controller_owner = None
+
+    def result(owner, status, problem, note, **extra):
+        payload = {
+            "kind": "radio",
+            "label": "RADIO",
+            "owner": owner,
+            "recorded_owner": None,
+            "controller_owner": controller_owner,
+            "consistent": None,
+            "fresh": False,
+            "checked_at": None,
+            "firewall_owner_ips": [],
+            "status": status,
+            "problem": problem,
+            "note": note,
+        }
+        payload.update(extra)
+        return payload
+
+    try:
+        data = json.loads(RADIO_STATUS.read_text())
+    except (OSError, json.JSONDecodeError):
+        return result(
+            None, "UNKNOWN", True,
+            "Radio ownership unavailable · problem: status file is "
+            "missing or unreadable",
+        )
+    if not isinstance(data, dict):
+        return result(
+            None, "UNKNOWN", True,
+            "Radio ownership invalid · problem: status file is not an "
+            "object",
+        )
+    if data.get("error"):
+        return result(
+            None, "UNKNOWN", True,
+            f"Radio ownership error: {data.get('error')} · problem: "
+            "collector reported an error",
+        )
+
+    checked = data.get("checked_at")
+    recorded = data.get("recorded_owner")
+    if recorded not in {"primary", "secondary"}:
+        recorded = None
+    firewall = data.get("firewall_owner_ips")
+    if not isinstance(firewall, list):
+        firewall = []
+    firewall_text = (
+        f" ({', '.join(str(ip) for ip in firewall)})" if firewall else ""
+    )
+    common = {
+        "recorded_owner": recorded,
+        "checked_at": checked,
+        "firewall_owner_ips": firewall,
+    }
+
+    if not radio_status_fresh(data):
+        note = "Radio ownership: stale"
+        if recorded:
+            note += f" (last recorded {recorded})"
+        note += (
+            f" · last checked {checked or 'never'} · problem: status is "
+            "older than 60 seconds or has no timestamp"
+        )
+        return result(
+            None, "UNKNOWN", True, note, fresh=False, **common
+        )
+
+    if recorded is None:
+        return result(
+            None, "UNKNOWN", True,
+            "Radio ownership: none recorded · problem: no radio owner is "
+            "recorded",
+            fresh=True, **common,
+        )
+
+    errors = data.get("errors")
+    if errors:
+        detail = "; ".join(str(item) for item in errors) if isinstance(
+            errors, list
+        ) else str(errors)
+        return result(
+            None, "UNKNOWN", True,
+            f"Radio ownership: {recorded}{firewall_text} · collector "
+            f"errors: {detail} · problem: collector reported errors",
+            fresh=True, **common,
+        )
+
+    consistent = data.get("owner_consistent")
+    if consistent is False:
+        return result(
+            None, "UNHEALTHY", True,
+            f"Radio ownership: {recorded}{firewall_text} · problem: "
+            "firewall owner does not match the recorded radio owner",
+            fresh=True, consistent=False, **common,
+        )
+
+    consistency = (
+        "firewall owner matches"
+        if consistent is True
+        else "firewall consistency not reported"
+    )
+    checked_text = checked or "unknown"
+    if controller_owner and recorded != controller_owner:
+        return result(
+            recorded, "UNHEALTHY", True,
+            f"Radio ownership: {recorded}{firewall_text} · {consistency} "
+            f"· checked {checked_text} · problem: recorded host owner is "
+            f"{controller_owner}",
+            fresh=True, consistent=consistent, **common,
+        )
+
+    return result(
+        recorded, "HEALTHY", False,
+        f"Radio ownership: {recorded}{firewall_text} · {consistency} "
+        f"· checked {checked_text}",
+        fresh=True, consistent=consistent, **common,
+    )
 
 
 def http_probe(address, port, timeout, path="/"):
@@ -2213,18 +2416,14 @@ def collect_status():
 
     if isinstance(vips, dict):
         for name, spec in vips.items():
-            if not isinstance(spec, dict):
+            if not isinstance(spec, dict) or name == "ha":
                 continue
             address = spec.get("address")
             if not isinstance(address, str) or not address:
                 continue
             label = spec.get("label") or f"{name.upper()} VIP"
             expected = None
-            if name == "ha":
-                owner = controller_data.get("owner")
-                if isinstance(owner, str):
-                    expected = owner.lower()
-            elif name == "npm":
+            if name == "npm":
                 owner = components.get("nginx_proxy_manager", {}).get(
                     "active_owner"
                 )
@@ -2234,7 +2433,24 @@ def collect_status():
                 results.get(f"vip:{name}"), expected
             )
 
-    infrastructure["Radio ownership"] = radio_fact()
+    rows = [
+        build_host_row(
+            services, results, controller_data, stopped_hosts
+        ),
+        *build_service_rows(services, results, components, control),
+    ]
+    controller_owner = controller_side(controller_data)
+    ha_spec = vips.get("ha") if isinstance(vips, dict) else None
+    ha_address = (
+        ha_spec.get("address") if isinstance(ha_spec, dict) else None
+    )
+    if not isinstance(ha_address, str):
+        ha_address = ""
+    for row in rows:
+        if row.get("id") == "host":
+            row["radio"] = radio_marker(controller_owner)
+        elif row.get("id") == "home_assistant" and ha_address:
+            row["vip"] = vip_marker(ha_vip, ha_address, controller_owner)
 
     control_payload = control_status(control)
     vip_status = vip_control_status(config, controller_data, observed_owner)
@@ -2242,12 +2458,7 @@ def collect_status():
         control_payload["vip"] = vip_status
 
     return {
-        "services": [
-            build_host_row(
-                services, results, controller_data, stopped_hosts
-            ),
-            *build_service_rows(services, results, components, control),
-        ],
+        "services": rows,
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "controller": controller_data,
         "ownership": ownership_summary(

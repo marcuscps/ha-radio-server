@@ -230,6 +230,28 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('id="logout-button"', header)
         self.assertNotIn('id="session-bar"', page.replace(header, ""))
 
+    def test_ownership_pills_render_in_the_row_wings_or_under_the_rocker(self):
+        script = (DASHBOARD / "ui.js").read_text()
+        styles = (DASHBOARD / "styles.css").read_text()
+        page = (DASHBOARD / "index.html").read_text()
+
+        self.assertIn("function ownerPill", script)
+        self.assertIn("function markerWing", script)
+        self.assertIn("function rockerCell", script)
+        self.assertIn('markerWing(service, "primary")', script)
+        self.assertIn('markerWing(service, "secondary")', script)
+        self.assertIn("owner-pill", script)
+        self.assertIn("problem", script)
+        self.assertIn(".owner-wing-primary", styles)
+        self.assertIn(".owner-wing-secondary", styles)
+        self.assertIn(".owner-pill.problem", styles)
+        self.assertIn(
+            "grid-template-columns: minmax(125px, 1.2fr) 64px "
+            "minmax(90px, 1fr) 76px minmax(90px, 1fr) 64px",
+            styles,
+        )
+        self.assertIn("drops under the rocker in a warning colour", page)
+
     def test_vip_control_sits_in_the_infrastructure_panel(self):
         page = (DASHBOARD / "index.html").read_text()
         infra = page.split(
@@ -1027,6 +1049,53 @@ class DashboardTests(unittest.TestCase):
             {"text": "unreachable", "status": "UNKNOWN"},
         )
 
+    def test_vip_marker_places_the_observed_owner_on_its_side(self):
+        marker = web.vip_marker(
+            {"owner": "primary", "mac": "aa:bb:cc:dd:ee:01"},
+            "192.0.2.14",
+            "primary",
+        )
+
+        self.assertEqual(marker["kind"], "vip")
+        self.assertEqual(marker["label"], "VIP")
+        self.assertEqual(marker["owner"], "primary")
+        self.assertEqual(marker["address"], "192.0.2.14")
+        self.assertEqual(marker["status"], "HEALTHY")
+        self.assertFalse(marker["problem"])
+        self.assertIn("HA VIP 192.0.2.14", marker["note"])
+        self.assertIn("observed on primary", marker["note"])
+        self.assertIn("aa:bb:cc:dd:ee:01", marker["note"])
+
+    def test_vip_marker_flags_an_unexpected_owner_as_a_problem(self):
+        marker = web.vip_marker(
+            {"owner": "secondary", "mac": "aa:bb:cc:dd:ee:02"},
+            "192.0.2.14",
+            "primary",
+        )
+
+        self.assertEqual(marker["owner"], "secondary")
+        self.assertEqual(marker["status"], "UNHEALTHY")
+        self.assertTrue(marker["problem"])
+        self.assertIn("problem: expected on primary", marker["note"])
+
+    def test_vip_marker_marks_unknown_or_missing_vip_as_a_problem(self):
+        unmatched = web.vip_marker(
+            {"owner": None, "mac": "aa:bb:cc:dd:ee:99"},
+            "192.0.2.14",
+            "primary",
+        )
+        missing = web.vip_marker(None, "192.0.2.14", "primary")
+
+        for marker in (unmatched, missing):
+            self.assertIsNone(marker["owner"])
+            self.assertEqual(marker["status"], "UNKNOWN")
+            self.assertTrue(marker["problem"])
+            self.assertIn("HA VIP 192.0.2.14", marker["note"])
+            self.assertIn("problem:", marker["note"])
+        self.assertIn("matches neither HA host", unmatched["note"])
+        self.assertIn("missing or unreachable", missing["note"])
+        self.assertIn("expected on primary", missing["note"])
+
     def write_radio_status(self, payload):
         path = self.directory / "radio-status.json"
         path.write_text(json.dumps(payload))
@@ -1103,6 +1172,90 @@ class DashboardTests(unittest.TestCase):
             web.radio_fact(),
             {"text": "error", "status": "UNKNOWN"},
         )
+
+    def test_radio_marker_places_a_consistent_owner_on_its_side(self):
+        checked = datetime.now(timezone.utc).isoformat()
+        self.write_radio_status({
+            "recorded_owner": "primary",
+            "firewall_owner_ips": ["192.0.2.24"],
+            "owner_consistent": True,
+            "errors": [],
+            "checked_at": checked,
+        })
+
+        marker = web.radio_marker("primary")
+
+        self.assertEqual(marker["kind"], "radio")
+        self.assertEqual(marker["label"], "RADIO")
+        self.assertEqual(marker["owner"], "primary")
+        self.assertEqual(marker["status"], "HEALTHY")
+        self.assertFalse(marker["problem"])
+        self.assertIn("Radio ownership: primary (192.0.2.24)", marker["note"])
+        self.assertIn("firewall owner matches", marker["note"])
+        self.assertIn(checked, marker["note"])
+
+    def test_radio_marker_flags_a_controller_mismatch_on_its_side(self):
+        self.write_radio_status({
+            "recorded_owner": "primary",
+            "firewall_owner_ips": ["192.0.2.24"],
+            "owner_consistent": True,
+            "errors": [],
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+        marker = web.radio_marker("secondary")
+
+        self.assertEqual(marker["owner"], "primary")
+        self.assertEqual(marker["status"], "UNHEALTHY")
+        self.assertTrue(marker["problem"])
+        self.assertIn("problem: recorded host owner is secondary", marker["note"])
+
+    def test_radio_marker_drops_inconsistent_or_stale_status_under_the_rocker(self):
+        self.write_radio_status({
+            "recorded_owner": "primary",
+            "firewall_owner_ips": ["192.0.2.34"],
+            "owner_consistent": False,
+            "errors": [],
+            "checked_at": datetime.now(timezone.utc).isoformat(),
+        })
+        inconsistent = web.radio_marker("primary")
+
+        self.assertIsNone(inconsistent["owner"])
+        self.assertEqual(inconsistent["status"], "UNHEALTHY")
+        self.assertTrue(inconsistent["problem"])
+        self.assertIn("firewall owner does not match", inconsistent["note"])
+
+        self.write_radio_status({
+            "recorded_owner": "primary",
+            "firewall_owner_ips": ["192.0.2.24"],
+            "owner_consistent": True,
+            "errors": [],
+            "checked_at": "2020-01-01T00:00:00+00:00",
+        })
+        stale = web.radio_marker("primary")
+
+        self.assertIsNone(stale["owner"])
+        self.assertEqual(stale["status"], "UNKNOWN")
+        self.assertTrue(stale["problem"])
+        self.assertIn("stale (last recorded primary)", stale["note"])
+        self.assertIn("problem:", stale["note"])
+
+    def test_radio_marker_marks_missing_and_error_status_as_a_problem(self):
+        self.write_radio_status({"error": "radio-ownerctl failed"})
+        error = web.radio_marker("primary")
+        self.assertIsNone(error["owner"])
+        self.assertTrue(error["problem"])
+        self.assertIn("collector reported an error", error["note"])
+
+        patcher = patch.object(
+            web, "RADIO_STATUS", self.directory / "missing.json"
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        missing = web.radio_marker("primary")
+        self.assertIsNone(missing["owner"])
+        self.assertTrue(missing["problem"])
+        self.assertIn("status file is missing", missing["note"])
 
     def test_radio_control_state_includes_the_check_time(self):
         checked = datetime.now(timezone.utc).isoformat()
