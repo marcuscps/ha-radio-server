@@ -520,8 +520,10 @@ export function renderStatus(data, refresh) {
     if (authEnabled) {
       const user = document.getElementById("session-user");
       if (user) {
-        user.textContent =
+        const label =
           `${data.auth.user || "unknown"} (${data.auth.role || "unknown"})`;
+        user.title = label;
+        user.setAttribute("aria-label", `Signed in as ${label}`);
       }
       wireLogout();
     }

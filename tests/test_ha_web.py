@@ -229,6 +229,17 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('id="session-user"', header)
         self.assertIn('id="logout-button"', header)
         self.assertNotIn('id="session-bar"', page.replace(header, ""))
+        self.assertNotIn("Signed in as", header)
+        self.assertIn('class="user-icon"', header)
+        self.assertIn("<svg", header)
+
+        script = (DASHBOARD / "ui.js").read_text()
+        self.assertIn("user.title = label", script)
+        self.assertIn("Signed in as ${label}", script)
+        self.assertNotIn("user.textContent", script)
+        styles = (DASHBOARD / "styles.css").read_text()
+        self.assertIn(".session-user", styles)
+        self.assertIn(".user-icon", styles)
 
     def test_ownership_pills_render_in_the_row_wings_or_under_the_rocker(self):
         script = (DASHBOARD / "ui.js").read_text()
