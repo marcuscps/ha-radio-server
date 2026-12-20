@@ -238,8 +238,12 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("function ownerPill", script)
         self.assertIn("function markerWing", script)
         self.assertIn("function rockerCell", script)
-        self.assertIn('markerWing(service, "primary")', script)
-        self.assertIn('markerWing(service, "secondary")', script)
+        self.assertIn(
+            'markerWing(service, "primary", vipControl, refresh)', script
+        )
+        self.assertIn(
+            'markerWing(service, "secondary", vipControl, refresh)', script
+        )
         self.assertIn("owner-pill", script)
         self.assertIn("problem", script)
         self.assertIn(".owner-wing-primary", styles)
@@ -252,18 +256,24 @@ class DashboardTests(unittest.TestCase):
         )
         self.assertIn("drops under the rocker in a warning colour", page)
 
-    def test_vip_control_sits_in_the_infrastructure_panel(self):
+    def test_vip_pill_opens_the_reassert_dialog(self):
         page = (DASHBOARD / "index.html").read_text()
         infra = page.split(
             '<section class="panel" aria-labelledby="infra-heading">', 1
         )[1].split("</section>", 1)[0]
         script = (DASHBOARD / "ui.js").read_text()
+        styles = (DASHBOARD / "styles.css").read_text()
 
-        self.assertIn('id="vip-control"', infra)
-        self.assertIn('id="vip-control-address"', infra)
-        self.assertIn('id="vip-control-button"', infra)
-        self.assertIn("renderVipControl", script)
+        self.assertNotIn('id="vip-control"', page)
+        self.assertNotIn('id="vip-control-button"', infra)
+        self.assertNotIn("renderVipControl", script)
+        self.assertNotIn(".vip-control", styles)
+        self.assertIn("vipControl?.enabled", script)
+        self.assertIn("openVipDialog(vipControl, refresh)", script)
+        self.assertIn("Re-assert unavailable:", script)
+        self.assertIn(".owner-pill.control", styles)
         self.assertIn('action: "vip"', script)
+        self.assertIn("clicking the VIP pill opens", page)
 
     def test_tls_handshake_is_not_performed_in_the_accept_loop(self):
         source = MODULE.read_text()

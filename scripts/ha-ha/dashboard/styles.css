@@ -263,12 +263,26 @@ h2 {
   border: 1px solid #526170;
   background: #101820;
   color: #aab7c4;
+  font-family: inherit;
   font-size: .62rem;
   font-weight: 800;
   letter-spacing: .04em;
   line-height: 1.2;
   white-space: nowrap;
   cursor: help;
+}
+
+.owner-pill.control {
+  cursor: pointer;
+}
+
+.owner-pill.control:hover {
+  filter: brightness(1.18);
+}
+
+.owner-pill.control:focus-visible {
+  outline: 2px solid #4f9ed1;
+  outline-offset: 2px;
 }
 
 .owner-pill.vip.HEALTHY {
@@ -523,37 +537,6 @@ footer {
 .session-logout:disabled {
   opacity: .6;
   cursor: wait;
-}
-
-.vip-control {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid #344454;
-}
-
-.vip-control[hidden] {
-  display: none;
-}
-
-.vip-control button {
-  font: inherit;
-  font-size: .82rem;
-  font-weight: 700;
-  padding: 5px 10px;
-  border-radius: 6px;
-  border: 1px solid #526170;
-  background: #263646;
-  color: #e8edf2;
-  cursor: pointer;
-}
-
-.vip-control button:disabled {
-  opacity: .6;
-  cursor: not-allowed;
 }
 
 .login-page {

@@ -5,9 +5,6 @@ let csrfToken = null;
 let controlsEnabled = false;
 let authEnabled = false;
 let logoutWired = false;
-let vipWired = false;
-let currentVip = null;
-let currentVipRefresh = null;
 
 function statusClass(value) {
   const name = String(value ?? "UNKNOWN")
@@ -369,22 +366,43 @@ function rocker(ownership) {
   return control;
 }
 
-function ownerPill(marker) {
+function ownerPill(marker, vipControl, refresh) {
   let suffix = "";
   if (!marker.owner) suffix = " ?";
   else if (marker.problem) suffix = " !";
   const kind = String(marker.kind || marker.label || "owner").toLowerCase();
+  const isVip = kind === "vip";
+  const vipEnabled = isVip && Boolean(vipControl?.enabled);
   const classes = [
     "owner-pill",
     kind,
     statusClass(marker.status),
     marker.problem ? "problem" : "",
+    vipEnabled ? "control" : "",
   ].filter(Boolean).join(" ");
-  const pill = element("span", classes, `${marker.label || "OWNER"}${suffix}`);
   const note = marker.note || `${marker.label || "Owner"}: state unavailable.`;
-  pill.title = note;
-  pill.setAttribute("role", "img");
-  pill.setAttribute("aria-label", note);
+  let label = note;
+  if (vipEnabled) {
+    label = `${note}. Click to re-assert the HA VIP.`;
+  } else if (isVip && vipControl && !vipControl.enabled) {
+    label = `${note}. Re-assert unavailable: ${
+      vipControl.reason || "the action is not available."
+    }`;
+  }
+
+  const pill = element(
+    vipEnabled ? "button" : "span",
+    classes,
+    `${marker.label || "OWNER"}${suffix}`,
+  );
+  if (vipEnabled) {
+    pill.type = "button";
+    pill.addEventListener("click", () => openVipDialog(vipControl, refresh));
+  } else {
+    pill.setAttribute("role", "img");
+  }
+  pill.title = label;
+  pill.setAttribute("aria-label", label);
   return pill;
 }
 
@@ -394,26 +412,28 @@ function rowMarkers(service) {
   );
 }
 
-function markerWing(service, side) {
+function markerWing(service, side, vipControl, refresh) {
   const wing = element("div", `owner-wing owner-wing-${side}`);
   for (const marker of rowMarkers(service)) {
-    if (marker.owner === side) wing.append(ownerPill(marker));
+    if (marker.owner === side) {
+      wing.append(ownerPill(marker, vipControl, refresh));
+    }
   }
   return wing;
 }
 
-function rockerCell(service) {
+function rockerCell(service, vipControl, refresh) {
   const cell = element("div", "rocker-cell");
   cell.append(rocker(service.ownership));
   for (const marker of rowMarkers(service)) {
     if (marker.owner !== "primary" && marker.owner !== "secondary") {
-      cell.append(ownerPill(marker));
+      cell.append(ownerPill(marker, vipControl, refresh));
     }
   }
   return cell;
 }
 
-function renderServices(container, services, refresh) {
+function renderServices(container, services, refresh, vipControl) {
   const header = element("div", "switch-row switch-header");
   header.append(
     element("div", null, ""),
@@ -436,11 +456,11 @@ function renderServices(container, services, refresh) {
     row.setAttribute("role", "row");
     row.append(
       element("div", "switch-label", service.label),
-      markerWing(service, "primary"),
+      markerWing(service, "primary", vipControl, refresh),
       serviceCell(service.primary, refresh),
-      rockerCell(service),
+      rockerCell(service, vipControl, refresh),
       serviceCell(service.secondary, refresh),
-      markerWing(service, "secondary"),
+      markerWing(service, "secondary", vipControl, refresh),
     );
     container.append(row);
     previousRow = row;
@@ -486,33 +506,6 @@ function wireLogout() {
   if (!button) return;
   button.addEventListener("click", logout);
   logoutWired = true;
-}
-
-function renderVipControl(vip, refresh) {
-  const box = document.getElementById("vip-control");
-  if (!box) return;
-  box.hidden = !vip;
-  currentVip = vip || null;
-  currentVipRefresh = refresh;
-  if (!vip) return;
-
-  const address = document.getElementById("vip-control-address");
-  if (address) address.textContent = vip.address || "";
-  const reason = document.getElementById("vip-control-reason");
-  if (reason) reason.textContent = vip.enabled ? "" : (vip.reason || "");
-
-  const button = document.getElementById("vip-control-button");
-  if (!button) return;
-  button.disabled = !vip.enabled;
-  button.title = vip.enabled ? "" : (vip.reason || "");
-  if (!vipWired) {
-    button.addEventListener("click", () => {
-      if (currentVip?.enabled) {
-        openVipDialog(currentVip, currentVipRefresh);
-      }
-    });
-    vipWired = true;
-  }
 }
 
 export function renderStatus(data, refresh) {
@@ -587,12 +580,13 @@ export function renderStatus(data, refresh) {
   monitorRow.append(element("strong", "status", data.monitor));
   ownership.append(monitorRow);
 
+  const vipControl = data.control?.vip || null;
   renderServices(
     document.getElementById("switchboard"),
     data.services,
     refresh,
+    vipControl,
   );
   factList(document.getElementById("infrastructure"), data.infrastructure);
-  renderVipControl(data.control?.vip, refresh);
   renderEvents(document.getElementById("events"), data.events);
 }

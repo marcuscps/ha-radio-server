@@ -96,8 +96,9 @@ address (for example `192.0.2.34`) and restart the add-on. The add-on does
 not elect an owner, detect a failover or move the VIP by itself.
 
 When `ha.controls_enabled` is true and `ha.vip_addon` matches the add-on slug
-(`d1524961_vip_agent` for the repository install by default), the dashboard's **Re-assert HA VIP** button
-does this from the Radio Server. It sets both `address` (the configured HA
+(`d1524961_vip_agent` for the repository install by default), clicking the
+`VIP` pill on the Home Assistant row opens the dashboard's **Re-assert HA VIP**
+dialog, which does this from the Radio Server. It sets both `address` (the configured HA
 VIP) and `owner_address` (the active host's own address) through the
 Supervisor options API using Home Assistant's admin WebSocket API, then
 restarts the add-on on the active side. It refuses to act if the VIP is
