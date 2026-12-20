@@ -29,6 +29,7 @@ See [STATUS.md](STATUS.md) for the verified state and outstanding work.
 | `scripts/agent/` | Read-only host probe agent for Proxmox and the NAS |
 | `scripts/config/` | Configuration generator |
 | `install.sh` | Build from `DEFS.json` and install on the radio server |
+| `repository.yaml` | Home Assistant add-on repository metadata for `addons/vip-agent` |
 | `config/DEFS.example.json` | Safe example definitions |
 | `config/templates/` | Parameterised configuration templates |
 | `config/agent/` | Example host probe agent configurations |

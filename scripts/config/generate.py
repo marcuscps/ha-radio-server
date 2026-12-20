@@ -60,7 +60,7 @@ HA_DEFAULTS = {
     "otbr_entity": "binary_sensor.openthread_border_router_running",
     "zigbee2mqtt_addon": "45df7312_zigbee2mqtt",
     "otbr_addon": "core_openthread_border_router",
-    "vip_addon": "local_vip_agent",
+    "vip_addon": "d1524961_vip_agent",
     "auth_enabled": False,
     "auth_file": "/etc/ha-ha/auth.json",
     "cookie_secure": False,

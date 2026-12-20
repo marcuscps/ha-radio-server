@@ -1,3 +1,5 @@
+import hashlib
+import json
 import unittest
 from pathlib import Path
 
@@ -10,6 +12,28 @@ class VipAgentAddonTests(unittest.TestCase):
     def test_addon_files_exist(self):
         for name in ("config.yaml", "Dockerfile", "run.sh", "README.md"):
             self.assertTrue((ADDON / name).is_file(), name)
+
+    def test_repository_metadata_exposes_the_addon(self):
+        repository_file = ROOT / "repository.yaml"
+        self.assertTrue(repository_file.is_file())
+        metadata = repository_file.read_text()
+        url = "https://github.com/marcuscps/ha-radio-server"
+        self.assertIn("name: HA Radio Server Add-ons\n", metadata)
+        self.assertIn(f"url: {url}\n", metadata)
+        self.assertIn("maintainer: Marcus do Nascimento\n", metadata)
+        configs = [
+            path
+            for path in ROOT.glob("**/config.yaml")
+            if ".git" not in path.parts
+        ]
+        self.assertIn(ADDON / "config.yaml", configs)
+        slug = hashlib.sha1(url.lower().encode()).hexdigest()[:8]
+        definitions = json.loads(
+            (ROOT / "config/DEFS.example.json").read_text()
+        )
+        self.assertEqual(
+            definitions["ha"]["vip_addon"], f"{slug}_vip_agent"
+        )
 
     def test_addon_runs_on_the_host_network_with_minimal_privileges(self):
         config = (ADDON / "config.yaml").read_text()

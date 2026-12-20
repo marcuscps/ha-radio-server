@@ -31,25 +31,34 @@ always a manual step.
 
 ## Install
 
-1. Copy this directory to `/addons/vip_agent` on the active Home Assistant
-   host. From the repository checkout, using the Advanced SSH & Web Terminal
-   add-on:
+### From the add-on repository (recommended)
 
-   ```sh
-   tar -C addons/vip-agent -czf - . | \
-     ssh <ha-user>@<active-ha-address> \
-       'sudo mkdir -p /addons/vip_agent && sudo tar -C /addons/vip_agent -xzf -'
+The repository contains `repository.yaml`, so Home Assistant can install and
+update the add-on directly from Git. This needs a one-time repository setup
+in the UI; no SSH or copying files is required.
+
+1. In Home Assistant: **Settings → Add-ons → Add-on store → ⋮ →
+   Repositories**. Add this URL and close the dialog:
+
+   ```text
+   https://github.com/marcuscps/ha-radio-server
    ```
 
-2. In Home Assistant: **Settings → Add-ons → Add-on store → ⋮ → Check for
-   updates**. The add-on appears under **Local add-ons** as **HA VIP Agent**
-   (slug `local_vip_agent`).
-3. Install **HA VIP Agent**. Set `address` to the HA VIP in CIDR form
-   (for example `192.0.2.14/32`), set `owner_address` to this host's own
-   address (for example `192.0.2.24` on the primary), leave `interface`
-   empty to use the default-route interface, and leave `check_interval` at
-   60 seconds. The add-on refuses to start while either address is empty.
-4. Start the add-on and check its log. It should print either
+2. Refresh the store if needed. **HA VIP Agent** appears under **HA Radio
+   Server Add-ons**.
+3. Install **HA VIP Agent**.
+4. The Supervisor prefixes store add-on slugs with the repository hash. For
+   the exact URL above the installed slug is `d1524961_vip_agent`, which is
+   also the generated default for `ha.vip_addon`. If you add the URL with a
+   different spelling (for example with `.git`), read the actual slug from
+   the add-on page or the Supervisor API and set `ha.vip_addon` to match it;
+   the dashboard's **Re-assert HA VIP** action uses that slug.
+5. Set `address` to the HA VIP in CIDR form (for example `192.0.2.14/32`),
+   set `owner_address` to this host's own address (for example `192.0.2.24`
+   on the primary), leave `interface` empty to use the default-route
+   interface, and leave `check_interval` at 60 seconds. The add-on refuses
+   to start while either address is empty.
+6. Start the add-on and check its log. It should print either
    `VIP 192.0.2.14/32 is present on <interface>` or
    `Asserted 192.0.2.14/32 on <interface>`, followed by
    `Announced 192.0.2.14 on <interface> with gratuitous ARP`. On a host that
@@ -59,7 +68,25 @@ always a manual step.
    is removed first.
 
 After installation, the address is restored automatically after every reboot
-of the owning host.
+of the owning host. When `addons/vip-agent` changes in the repository, bump
+`version` in `addons/vip-agent/config.yaml`; Home Assistant then offers the
+update in the add-on store.
+
+### Local add-on (alternative)
+
+If you prefer not to add the repository, copy this directory to
+`/addons/vip_agent` on the active Home Assistant host instead. From the
+repository checkout, using the Advanced SSH & Web Terminal add-on:
+
+```sh
+tar -C addons/vip-agent -czf - . | \
+  ssh <ha-user>@<active-ha-address> \
+    'sudo mkdir -p /addons/vip_agent && sudo tar -C /addons/vip_agent -xzf -'
+```
+
+Then check for updates in the add-on store; the add-on appears under **Local
+add-ons** with slug `local_vip_agent`. Set `ha.vip_addon` to
+`local_vip_agent` in that case, then install and configure it as above.
 
 ### Moving the VIP
 
@@ -69,7 +96,7 @@ address (for example `192.0.2.34`) and restart the add-on. The add-on does
 not elect an owner, detect a failover or move the VIP by itself.
 
 When `ha.controls_enabled` is true and `ha.vip_addon` matches the add-on slug
-(`local_vip_agent` by default), the dashboard's **Re-assert HA VIP** button
+(`d1524961_vip_agent` for the repository install by default), the dashboard's **Re-assert HA VIP** button
 does this from the Radio Server. It sets both `address` (the configured HA
 VIP) and `owner_address` (the active host's own address) through the
 Supervisor options API using Home Assistant's admin WebSocket API, then

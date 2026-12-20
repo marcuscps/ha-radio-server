@@ -463,7 +463,7 @@ class DefinitionsTests(unittest.TestCase):
             "/etc/ha-ha/tls/server.key",
         )
         self.assertEqual(
-            rendered["ha"]["vip_addon"], "local_vip_agent"
+            rendered["ha"]["vip_addon"], "d1524961_vip_agent"
         )
         self.assertEqual(
             [check["id"] for check in rendered["services"][2]["checks"]],
