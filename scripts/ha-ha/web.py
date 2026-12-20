@@ -1122,13 +1122,16 @@ def _ws_connect(address, port, timeout=CONTROL_TIMEOUT):
 
 
 class SupervisorWebSocket:
-    """Minimal Home Assistant WebSocket client for hassio/api calls."""
+    """Minimal Home Assistant WebSocket client for Supervisor API calls."""
+
+    API_TYPES = ("supervisor/api", "hassio/api")
 
     def __init__(self, conn, token):
         self.conn = conn
         self.token = token
         self.next_id = 0
         self.authenticated = False
+        self.api_type = None
 
     def close(self):
         try:
@@ -1207,36 +1210,52 @@ class SupervisorWebSocket:
     def call(self, method, endpoint, data=None):
         if not self.authenticated:
             self._authenticate()
-        self.next_id += 1
-        request_id = self.next_id
-        message = {
-            "id": request_id,
-            "type": "hassio/api",
-            "endpoint": endpoint,
-            "method": method,
-        }
-        if data is not None:
-            message["data"] = data
-        self._send(message)
-        while True:
-            reply = self._recv()
-            if reply.get("id") != request_id:
-                continue
+
+        api_types = (
+            (self.api_type,) if self.api_type else self.API_TYPES
+        )
+        last_detail = None
+        for index, api_type in enumerate(api_types):
+            self.next_id += 1
+            request_id = self.next_id
+            message = {
+                "id": request_id,
+                "type": api_type,
+                "endpoint": endpoint,
+                "method": method,
+            }
+            if data is not None:
+                message["data"] = data
+            self._send(message)
+            while True:
+                reply = self._recv()
+                if reply.get("id") != request_id:
+                    continue
+                break
             if reply.get("type") != "result":
                 raise SupervisorCallError(
-                    "Home Assistant returned an unexpected WebSocket response."
+                    "Home Assistant returned an unexpected WebSocket "
+                    "response."
                 )
-            if not reply.get("success"):
-                error = reply.get("error")
-                detail = (
-                    error.get("message")
-                    if isinstance(error, dict)
-                    else None
+            if reply.get("success"):
+                self.api_type = api_type
+                return reply.get("result")
+
+            error = reply.get("error")
+            detail = error.get("message") if isinstance(error, dict) else None
+            code = error.get("code") if isinstance(error, dict) else None
+            last_detail = detail or "Supervisor request failed."
+            can_fallback = (
+                index + 1 < len(api_types)
+                and (
+                    code == "unknown_command"
+                    or detail == "Unknown command."
                 )
-                raise SupervisorCallError(
-                    detail or "Supervisor request failed."
-                )
-            return reply.get("result")
+            )
+            if not can_fallback:
+                raise SupervisorCallError(last_detail)
+
+        raise SupervisorCallError(last_detail or "Supervisor request failed.")
 
 
 def hassio_addon_set_options(

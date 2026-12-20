@@ -2160,12 +2160,12 @@ class ControlTests(unittest.TestCase):
         self.assertTrue(ok, detail)
         self.assertEqual(errors, [])
         self.assertEqual(received[0]["type"], "auth")
-        self.assertEqual(received[1]["type"], "hassio/api")
+        self.assertEqual(received[1]["type"], "supervisor/api")
         self.assertEqual(received[1]["method"], "GET")
         self.assertEqual(
             received[1]["endpoint"], "/addons/local_vip_agent/info"
         )
-        self.assertEqual(received[2]["type"], "hassio/api")
+        self.assertEqual(received[2]["type"], "supervisor/api")
         self.assertEqual(received[2]["method"], "POST")
         self.assertEqual(
             received[2]["endpoint"], "/addons/local_vip_agent/options"
@@ -2178,6 +2178,139 @@ class ControlTests(unittest.TestCase):
                 "interface": "",
                 "check_interval": 60,
             },
+        )
+
+    def test_hassio_addon_set_options_falls_back_to_the_legacy_command(self):
+        listener = socket.socket()
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        received = []
+        errors = []
+
+        def read_client_text(conn):
+            first, second = web._recv_exact(conn, 2)
+            length = second & 0x7F
+            if length == 126:
+                length = int.from_bytes(web._recv_exact(conn, 2), "big")
+            elif length == 127:
+                length = int.from_bytes(web._recv_exact(conn, 8), "big")
+            mask = web._recv_exact(conn, 4)
+            payload = web._recv_exact(conn, length)
+            decoded = bytes(
+                byte ^ mask[index & 3]
+                for index, byte in enumerate(payload)
+            )
+            return json.loads(decoded.decode())
+
+        def send_text(conn, message):
+            payload = json.dumps(message).encode()
+            if len(payload) < 126:
+                header = bytes([0x81, len(payload)])
+            else:
+                header = (
+                    bytes([0x81, 126]) + len(payload).to_bytes(2, "big")
+                )
+            conn.sendall(header + payload)
+
+        def serve():
+            try:
+                conn, _ = listener.accept()
+                with conn:
+                    request = b""
+                    while not request.endswith(b"\r\n\r\n"):
+                        request += conn.recv(1)
+                    key = ""
+                    for line in request.decode("iso-8859-1").split("\r\n"):
+                        if line.lower().startswith("sec-websocket-key:"):
+                            key = line.split(":", 1)[1].strip()
+                    accept = base64.b64encode(
+                        hashlib.sha1(
+                            (key + web.WS_GUID).encode("ascii")
+                        ).digest()
+                    ).decode("ascii")
+                    conn.sendall((
+                        "HTTP/1.1 101 Switching Protocols\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                    ).encode("ascii"))
+                    send_text(conn, {"type": "auth_required"})
+                    received.append(read_client_text(conn))
+                    send_text(conn, {"type": "auth_ok"})
+                    while True:
+                        try:
+                            call = read_client_text(conn)
+                        except ConnectionError:
+                            break
+                        received.append(call)
+                        if call["type"] == "supervisor/api":
+                            send_text(conn, {
+                                "id": call["id"],
+                                "type": "result",
+                                "success": False,
+                                "error": {
+                                    "code": "unknown_command",
+                                    "message": "Unknown command.",
+                                },
+                            })
+                            continue
+                        if call["endpoint"].endswith("/info"):
+                            send_text(conn, {
+                                "id": call["id"],
+                                "type": "result",
+                                "success": True,
+                                "result": {
+                                    "options": {
+                                        "address": "192.0.2.14/32",
+                                        "owner_address": "192.0.2.24",
+                                        "interface": "",
+                                        "check_interval": 60,
+                                    },
+                                },
+                            })
+                            continue
+                        send_text(conn, {
+                            "id": call["id"],
+                            "type": "result",
+                            "success": True,
+                            "result": None,
+                        })
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                listener.close()
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        try:
+            ok, detail = web.hassio_addon_set_options(
+                "127.0.0.1",
+                port,
+                "secret",
+                "local_vip_agent",
+                {"owner_address": "192.0.2.34"},
+            )
+        finally:
+            thread.join(timeout=5)
+
+        self.assertTrue(ok, detail)
+        self.assertEqual(errors, [])
+        self.assertEqual(received[0]["type"], "auth")
+        self.assertEqual(
+            [call["type"] for call in received[1:]],
+            [
+                "supervisor/api",
+                "hassio/api",
+                "hassio/api",
+            ],
+        )
+        self.assertEqual(
+            received[2]["endpoint"], "/addons/local_vip_agent/info"
+        )
+        self.assertEqual(
+            received[3]["endpoint"], "/addons/local_vip_agent/options"
         )
 
     def test_ha_service_call_posts_to_the_addon_endpoint(self):
