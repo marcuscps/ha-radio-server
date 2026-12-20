@@ -240,6 +240,11 @@ class DashboardTests(unittest.TestCase):
         styles = (DASHBOARD / "styles.css").read_text()
         self.assertIn(".session-user", styles)
         self.assertIn(".user-icon", styles)
+        header_style = styles.split(".page-header {", 1)[1].split("}", 1)[0]
+        self.assertIn("flex-wrap: nowrap", header_style)
+        self.assertIn(".page-heading", styles)
+        session_style = styles.split(".session-bar {", 1)[1].split("}", 1)[0]
+        self.assertIn("flex: 0 0 auto", session_style)
 
     def test_ownership_pills_render_in_the_row_wings_or_under_the_rocker(self):
         script = (DASHBOARD / "ui.js").read_text()

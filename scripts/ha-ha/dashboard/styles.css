@@ -504,6 +504,7 @@ footer {
 
 .session-bar {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
@@ -516,10 +517,14 @@ footer {
 
 .page-header {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 4px 16px;
+  gap: 12px 16px;
+}
+
+.page-heading {
+  min-width: 0;
 }
 
 .session-user {
