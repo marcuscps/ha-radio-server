@@ -12,7 +12,9 @@ set -eu
 # asserted when the host owns the configured owner_address, which is the host's
 # own address rather than the VIP. A primary backup restored on the standby
 # therefore starts this agent without asserting the VIP, because the standby
-# does not have the primary's address. Moving the VIP is a manual step: set
+# does not have the primary's address. If the VIP is somehow present on a host
+# whose address does not match owner_address, the agent removes it so only the
+# intended host keeps the address. Moving the VIP is a manual step: set
 # owner_address to the target host's address and restart the agent.
 
 OPTIONS=${OPTIONS:-/data/options.json}
@@ -79,6 +81,40 @@ host_has_owner_address() {
     ' | grep -Fxq "$OWNER_ADDRESS"
 }
 
+vip_interfaces() {
+    ip -4 -o addr show 2>/dev/null | awk -v target="$ADDRESS" '
+        $3 == "inet" && $4 == target {
+            iface = $2
+            sub(/@.*/, "", iface)
+            print iface
+        }
+    '
+}
+
+remove_vip_everywhere() {
+    vip_interfaces | sort -u | while IFS= read -r vip_iface; do
+        if ip addr del "$ADDRESS" dev "$vip_iface"; then
+            echo "Removed $ADDRESS from $vip_iface: owner address $OWNER_ADDRESS is not configured on this host"
+        else
+            echo "WARNING: failed to remove $ADDRESS from $vip_iface" >&2
+        fi
+    done
+}
+
+announce_vip() {
+    vip_ip=${ADDRESS%/*}
+    if ! command -v arping >/dev/null 2>&1; then
+        echo "WARNING: arping is not installed; skipped gratuitous ARP for $vip_ip" >&2
+        return 0
+    fi
+    if arping -c 3 -A -I "$1" "$vip_ip" >/dev/null 2>&1 \
+        || arping -c 3 -U -I "$1" "$vip_ip" >/dev/null 2>&1; then
+        echo "Announced $vip_ip on $1 with gratuitous ARP"
+    else
+        echo "WARNING: gratuitous ARP failed for $vip_ip on $1" >&2
+    fi
+}
+
 last_state=
 while :; do
     if [ -n "$INTERFACE" ]; then
@@ -87,20 +123,25 @@ while :; do
         iface=$(detect_interface)
     fi
 
-    if [ -n "$iface" ] && ip link show "$iface" >/dev/null 2>&1; then
-        if ! host_has_owner_address; then
-            if [ "$last_state" != "not-owner" ]; then
-                echo "Not asserting $ADDRESS: owner address $OWNER_ADDRESS is not configured on this host"
-                last_state="not-owner"
-            fi
-        elif ip -4 -o addr show dev "$iface" | grep -Fq "inet $ADDRESS "; then
+    if ! host_has_owner_address; then
+        if vip_interfaces | grep -q .; then
+            remove_vip_everywhere
+        fi
+        if [ "$last_state" != "not-owner" ]; then
+            echo "Not asserting $ADDRESS: owner address $OWNER_ADDRESS is not configured on this host"
+            last_state="not-owner"
+        fi
+    elif [ -n "$iface" ] && ip link show "$iface" >/dev/null 2>&1; then
+        if vip_interfaces | grep -q .; then
             if [ "$last_state" != "present:$iface" ]; then
                 echo "VIP $ADDRESS is present on $iface"
+                announce_vip "$iface"
                 last_state="present:$iface"
             fi
         else
             if ip addr add "$ADDRESS" dev "$iface"; then
                 echo "Asserted $ADDRESS on $iface"
+                announce_vip "$iface"
                 last_state="present:$iface"
             else
                 echo "WARNING: failed to assert $ADDRESS on $iface" >&2

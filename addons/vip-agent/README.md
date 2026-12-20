@@ -8,10 +8,12 @@ of the HA VM (for example during a Proxmox or HAOS update) leaves the VIP
 missing, so Home Assistant appears offline through NPM even though the HA core
 is healthy.
 
-The add-on runs with `host_network: true` and `NET_ADMIN` only. It has no
-listener, no credentials and no access to Docker. Every `check_interval`
-seconds it checks the host interface and runs `ip addr add` when the
-configured address is missing. It starts at boot before Home Assistant core.
+The add-on runs with `host_network: true` and only `NET_ADMIN` and `NET_RAW`.
+It has no listener, no credentials and no access to Docker. Every
+`check_interval` seconds it checks the host interface, runs `ip addr add` when
+the configured address is missing, and sends a gratuitous ARP announcement
+with `arping` so switches and clients learn the new VIP MAC. It starts at boot
+before Home Assistant core.
 
 ## Safety rule
 
@@ -23,7 +25,9 @@ The add-on therefore only asserts the VIP when the host has the configured
 `owner_address`, which is the intended owner's own address, not the VIP. A
 primary backup restored on the standby starts the add-on, but the standby does
 not have the primary's address, so the add-on logs a refusal and does not add
-the VIP. Moving the VIP is always a manual step.
+the VIP. If the VIP is present on an interface while `owner_address` does not
+match the host, the add-on removes it with `ip addr del`. Moving the VIP is
+always a manual step.
 
 ## Install
 
@@ -47,10 +51,12 @@ the VIP. Moving the VIP is always a manual step.
    60 seconds. The add-on refuses to start while either address is empty.
 4. Start the add-on and check its log. It should print either
    `VIP 192.0.2.14/32 is present on <interface>` or
-   `Asserted 192.0.2.14/32 on <interface>`. On a host that does not have
-   `owner_address`, it prints
+   `Asserted 192.0.2.14/32 on <interface>`, followed by
+   `Announced 192.0.2.14 on <interface> with gratuitous ARP`. On a host that
+   does not have `owner_address`, it prints
    `Not asserting 192.0.2.14/32: owner address 192.0.2.24 is not configured on this host`
-   and leaves the network unchanged.
+   and leaves the network unchanged. If the VIP was present on that host, it
+   is removed first.
 
 After installation, the address is restored automatically after every reboot
 of the owning host.
