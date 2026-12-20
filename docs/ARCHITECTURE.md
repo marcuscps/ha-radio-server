@@ -277,7 +277,7 @@ HAOS does not persist an address added with `ip addr add`; a reboot of the HA gu
 
 - `host_network: true` and only the `NET_ADMIN` privilege; no listener, credentials, Docker access or Supervisor token.
 - `startup: system` and `boot: auto`, so it starts before HA core and runs with the host network namespace.
-- The `address` option must be a CIDR value (for example `192.0.2.14/32`); the add-on fails closed while it is empty. `interface` is optional and defaults to the interface of the default route. `check_interval` defaults to 30 seconds.
+- The `address` option must be a CIDR value (for example `192.0.2.14/32`); the add-on fails closed while it is empty. `interface` is optional and defaults to the interface of the default route. `check_interval` defaults to 60 seconds.
 - At each check it runs `ip addr replace` only when the address is missing. It never removes the address when the container stops, because stopping only the agent must not cause an outage.
 - Install and run it only on the side that should own the VIP. Starting it on the standby while the primary still owns the VIP would create a duplicate address; during a planned failover, stop it on the old side first. This is manual; the add-on performs no election or failover.
 

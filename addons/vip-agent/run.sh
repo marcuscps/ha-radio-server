@@ -12,7 +12,7 @@ OPTIONS=${OPTIONS:-/data/options.json}
 
 ADDRESS=$(jq -r '.address // ""' "$OPTIONS")
 INTERFACE=$(jq -r '.interface // ""' "$OPTIONS")
-INTERVAL=$(jq -r '.check_interval // 30' "$OPTIONS")
+INTERVAL=$(jq -r '.check_interval // 60' "$OPTIONS")
 
 case "$ADDRESS" in
     */*) ;;

@@ -15,7 +15,7 @@ privileges:
 options:
   address: ""
   interface: ""
-  check_interval: 30
+  check_interval: 60
 schema:
   address: str
   interface: str?

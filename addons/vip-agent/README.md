@@ -37,7 +37,7 @@ agent on the old side before starting it on the new side.
    (slug `local_vip_agent`).
 3. Install **HA VIP Agent**. Set `address` to the HA VIP in CIDR form
    (for example `192.0.2.14/32`), leave `interface` empty to use the
-   default-route interface, and leave `check_interval` at 30 seconds. The
+   default-route interface, and leave `check_interval` at 60 seconds. The
    add-on refuses to start while `address` is empty.
 4. Start the add-on and check its log. It should print either
    `VIP 192.0.2.14/32 is present on <interface>` or
