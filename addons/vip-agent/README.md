@@ -10,7 +10,7 @@ is healthy.
 
 The add-on runs with `host_network: true` and `NET_ADMIN` only. It has no
 listener, no credentials and no access to Docker. Every `check_interval`
-seconds it checks the host interface and runs `ip addr replace` when the
+seconds it checks the host interface and runs `ip addr add` when the
 configured address is missing. It starts at boot before Home Assistant core.
 
 ## Safety rule

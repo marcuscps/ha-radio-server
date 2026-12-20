@@ -70,7 +70,7 @@ while :; do
                 last_state="present:$iface"
             fi
         else
-            if ip addr replace "$ADDRESS" dev "$iface"; then
+            if ip addr add "$ADDRESS" dev "$iface"; then
                 echo "Asserted $ADDRESS on $iface"
                 last_state="present:$iface"
             else

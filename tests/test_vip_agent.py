@@ -27,7 +27,8 @@ class VipAgentAddonTests(unittest.TestCase):
 
     def test_addon_only_adds_the_configured_address(self):
         script = (ADDON / "run.sh").read_text()
-        self.assertIn('ip addr replace "$ADDRESS" dev "$iface"', script)
+        self.assertIn('ip addr add "$ADDRESS" dev "$iface"', script)
+        self.assertNotIn("ip addr replace", script)
         self.assertNotIn("ip addr del", script)
         self.assertNotIn("ip addr flush", script)
         self.assertNotIn("keepalived", script)
