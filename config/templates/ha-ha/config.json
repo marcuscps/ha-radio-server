@@ -32,6 +32,7 @@
     "token_file": "{{ha.token_file}}",
     "control_token_file": "{{ha.control_token_file}}",
     "controls_enabled": {{ha.controls_enabled}},
+    "vip_addon": "{{ha.vip_addon}}",
     "auth_enabled": {{ha.auth_enabled}},
     "auth_file": "{{ha.auth_file}}",
     "cookie_secure": {{ha.cookie_secure}},

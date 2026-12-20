@@ -317,6 +317,13 @@ class DefinitionsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             generate.values_for(definitions)
 
+    def test_ha_vip_addon_must_be_a_slug(self):
+        definitions = self.valid_definitions()
+        definitions["ha"]["vip_addon"] = "not a slug"
+
+        with self.assertRaises(ValueError):
+            generate.validate(definitions)
+
     def test_ha_auth_file_must_be_absolute(self):
         definitions = self.valid_definitions()
         definitions["ha"]["auth_file"] = "relative/auth.json"
@@ -454,6 +461,9 @@ class DefinitionsTests(unittest.TestCase):
         self.assertEqual(
             rendered["ha"]["tls_key_file"],
             "/etc/ha-ha/tls/server.key",
+        )
+        self.assertEqual(
+            rendered["ha"]["vip_addon"], "local_vip_agent"
         )
         self.assertEqual(
             [check["id"] for check in rendered["services"][2]["checks"]],

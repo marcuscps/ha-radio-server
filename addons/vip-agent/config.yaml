@@ -1,0 +1,22 @@
+name: HA VIP Agent
+version: "1.0.0"
+slug: vip_agent
+description: >-
+  Asserts the Home Assistant virtual IP on this host at boot and re-checks it
+  periodically. Install only on the side that should own the VIP.
+arch:
+  - amd64
+  - aarch64
+startup: system
+boot: auto
+host_network: true
+privileges:
+  - NET_ADMIN
+options:
+  address: ""
+  interface: ""
+  check_interval: 30
+schema:
+  address: str
+  interface: str?
+  check_interval: int(0,3600)

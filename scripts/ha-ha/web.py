@@ -40,6 +40,7 @@ CONTROL_LOCK = threading.Lock()
 CONTROL_TIMEOUT = 15
 CONTROL_MAX_BODY = 4096
 CONTROL_ACTIONS = {"start": "addon_start", "stop": "addon_stop"}
+VIP_ACTION = "vip"
 ACTIVE_CONTROLLER_STATES = {"PRIMARY_ACTIVE", "SECONDARY_ACTIVE"}
 
 SESSION_COOKIE = "ha_session"
@@ -841,6 +842,254 @@ def append_control_audit(entry):
         logging.exception("Unable to write control audit entry")
 
 
+def vip_addon(config):
+    ha = ha_settings(config)
+    addon = ha.get("vip_addon")
+    return addon if isinstance(addon, str) and addon else None
+
+
+def active_ha_endpoint(config, side):
+    """Return (address, port) for the active Home Assistant side."""
+    for service in service_specs(config):
+        if not isinstance(service, dict):
+            continue
+        if (
+            service.get("component") != "home_assistant"
+            and service.get("id") != "home_assistant"
+        ):
+            continue
+        side_spec = service.get(side)
+        probe = (
+            side_spec.get("probe")
+            if isinstance(side_spec, dict)
+            else None
+        )
+        if not isinstance(probe, dict):
+            continue
+        address = probe.get("address")
+        port = probe.get("port")
+        if (
+            isinstance(address, str)
+            and address
+            and isinstance(port, int)
+            and not isinstance(port, bool)
+        ):
+            return address, port
+
+    targets = config.get("targets")
+    if isinstance(targets, dict):
+        address = targets.get(
+            "primary_ha" if side == "primary" else "standby_ha"
+        )
+        port = config.get("ha_http_port")
+        if (
+            isinstance(address, str)
+            and address
+            and isinstance(port, int)
+            and not isinstance(port, bool)
+        ):
+            return address, port
+    return None
+
+
+def vip_control_context(config, controller_data):
+    """Decide which side should own the HA VIP.
+
+    A recorded active owner is authoritative. When the controller has no
+    owner, a fresh and consistent radio owner is used even if the VIP is
+    missing, because the VIP is what may need repairing. The observed VIP
+    owner is the last fallback. Anything else fails closed.
+    """
+    context = {
+        "active": False,
+        "side": None,
+        "source": None,
+        "reason": None,
+    }
+    if not controls_enabled(config):
+        context["reason"] = "Controls are disabled in the configuration."
+        return context
+
+    validation = controller_data.get("validation")
+    state = controller_data.get("state")
+    owner = controller_data.get("owner")
+
+    if (
+        validation == "VALID"
+        and state in ACTIVE_CONTROLLER_STATES
+        and owner in {"primary", "secondary"}
+    ):
+        context.update(active=True, side=owner, source="controller")
+        return context
+
+    if not (
+        validation in {"VALID", "NOT INITIALISED"}
+        and state in {"NOT INITIALISED", "UNKNOWN"}
+    ):
+        if validation != "VALID":
+            context["reason"] = "Controller state is not valid."
+        elif state not in ACTIVE_CONTROLLER_STATES:
+            context["reason"] = (
+                f"Controller state is {state}; "
+                "VIP repair requires a known active side."
+            )
+        else:
+            context["reason"] = "The active Home Assistant owner is unknown."
+        return context
+
+    radio_state = radio_control_state()
+    if radio_state["fresh"]:
+        if radio_state["consistent"] is False:
+            context["reason"] = (
+                "Radio ownership is inconsistent; refusing VIP repair."
+            )
+            return context
+        if radio_state["owner"] in {"primary", "secondary"}:
+            context.update(
+                active=True, side=radio_state["owner"], source="radio"
+            )
+            return context
+
+    observed = observed_ha_owner(config)
+    if observed in {"primary", "secondary"}:
+        context.update(active=True, side=observed, source="observed")
+        return context
+
+    context["reason"] = (
+        "The active Home Assistant side is unknown; the controller has "
+        "no recorded owner, radio ownership is unavailable and the HA VIP "
+        "was not observed."
+    )
+    return context
+
+
+def vip_control_status(config, controller_data, observed_owner):
+    if not controls_enabled(config):
+        return None
+
+    context = vip_control_context(config, controller_data)
+    address = ""
+    vips = config.get("vips")
+    if isinstance(vips, dict):
+        spec = vips.get("ha")
+        if isinstance(spec, dict) and isinstance(spec.get("address"), str):
+            address = spec["address"]
+
+    payload = {
+        "enabled": False,
+        "address": address,
+        "addon": vip_addon(config),
+        "side": context["side"],
+        "observed": observed_owner,
+        "reason": None,
+    }
+    if not payload["addon"]:
+        payload["reason"] = "No HA VIP add-on is configured."
+    elif not context["active"]:
+        payload["reason"] = (
+            context["reason"] or "VIP repair is not available."
+        )
+    elif (
+        observed_owner in {"primary", "secondary"}
+        and observed_owner != context["side"]
+    ):
+        payload["reason"] = (
+            f"The HA VIP is observed on {observed_owner}, not "
+            f"{context['side']}; refusing VIP repair."
+        )
+    else:
+        payload["enabled"] = True
+    return payload
+
+
+def perform_vip_control(config, controller_data, source, user):
+    """Restart the VIP agent on the active Home Assistant side."""
+    context = vip_control_context(config, controller_data)
+    if not context["active"]:
+        return 409, {
+            "ok": False,
+            "error": context["reason"] or "VIP repair is not available.",
+        }
+
+    side = context["side"]
+    addon = vip_addon(config)
+    if not addon:
+        return 503, {
+            "ok": False,
+            "error": "No HA VIP add-on is configured.",
+        }
+
+    observed = observed_ha_owner(config)
+    if observed in {"primary", "secondary"} and observed != side:
+        return 409, {
+            "ok": False,
+            "error": (
+                f"The HA VIP is currently observed on {observed}; "
+                f"refusing to assert it on {side}."
+            ),
+        }
+
+    endpoint = active_ha_endpoint(config, side)
+    if endpoint is None:
+        return 500, {
+            "ok": False,
+            "error": "The active Home Assistant side has no usable address.",
+        }
+    address, port = endpoint
+
+    ha = ha_settings(config)
+    token_file = ha.get("control_token_file") or ha.get("token_file")
+    token = (
+        read_token(token_file)
+        if isinstance(token_file, str) and token_file
+        else None
+    )
+    if token is None:
+        return 503, {
+            "ok": False,
+            "error": "The Home Assistant control token is unavailable.",
+        }
+
+    ok, detail = ha_service_call(
+        address, port, token, "hassio", "addon_restart", {"addon": addon}
+    )
+    if not ok:
+        started, start_detail = ha_service_call(
+            address, port, token, "hassio", "addon_start", {"addon": addon}
+        )
+        if started:
+            ok, detail = True, start_detail
+        else:
+            detail = f"{detail} {start_detail}".strip()
+
+    append_control_audit({
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "source": source,
+        "user": user,
+        "service": "home_assistant",
+        "check": "vip",
+        "addon": addon,
+        "side": side,
+        "address": address,
+        "action": "vip",
+        "result": "success" if ok else "failure",
+        "detail": detail,
+    })
+
+    if not ok:
+        return 502, {"ok": False, "error": detail}
+
+    return 200, {
+        "ok": True,
+        "result": "vip_requested",
+        "side": side,
+        "address": address,
+        "message": (
+            f"Requested HA VIP re-assert on {side} via {addon}."
+        ),
+    }
+
+
 def perform_control(config, payload, source, controller_data=None, user=None):
     """Validate and execute one HA add-on start or stop request."""
     if not controls_enabled(config):
@@ -858,16 +1107,22 @@ def perform_control(config, payload, source, controller_data=None, user=None):
 
     if service_id is not None and not isinstance(service_id, str):
         return 400, {"ok": False, "error": "service must be a string."}
-    if not isinstance(check_id, str) or not check_id:
-        return 400, {"ok": False, "error": "A check id is required."}
-    if action not in CONTROL_ACTIONS:
+    if action not in CONTROL_ACTIONS and action != VIP_ACTION:
         return 400, {
             "ok": False,
-            "error": "Action must be 'start' or 'stop'.",
+            "error": "Action must be 'start', 'stop' or 'vip'.",
         }
 
     if controller_data is None:
         controller_data = controller_snapshot()[0]
+
+    if action == VIP_ACTION:
+        return perform_vip_control(
+            config, controller_data, source, user
+        )
+
+    if not isinstance(check_id, str) or not check_id:
+        return 400, {"ok": False, "error": "A check id is required."}
 
     context = control_context(config, controller_data)
     if not context["active"]:
@@ -1694,6 +1949,11 @@ def collect_status():
 
     infrastructure["Radio ownership"] = radio_fact()
 
+    control_payload = control_status(control)
+    vip_status = vip_control_status(config, controller_data, observed_owner)
+    if vip_status is not None:
+        control_payload["vip"] = vip_status
+
     return {
         "services": [
             build_host_row(
@@ -1709,7 +1969,7 @@ def collect_status():
         "monitor": monitor_status(),
         "infrastructure": infrastructure,
         "events": events,
-        "control": control_status(control),
+        "control": control_payload,
         "mode": "CONTROL_ENABLED" if control["enabled"] else "READ_ONLY",
     }
 

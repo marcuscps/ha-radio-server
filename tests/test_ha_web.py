@@ -226,6 +226,19 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('id="logout-button"', header)
         self.assertNotIn('id="session-bar"', page.replace(header, ""))
 
+    def test_vip_control_sits_in_the_infrastructure_panel(self):
+        page = (DASHBOARD / "index.html").read_text()
+        infra = page.split(
+            '<section class="panel" aria-labelledby="infra-heading">', 1
+        )[1].split("</section>", 1)[0]
+        script = (DASHBOARD / "ui.js").read_text()
+
+        self.assertIn('id="vip-control"', infra)
+        self.assertIn('id="vip-control-address"', infra)
+        self.assertIn('id="vip-control-button"', infra)
+        self.assertIn("renderVipControl", script)
+        self.assertIn('action: "vip"', script)
+
     def test_tls_handshake_is_not_performed_in_the_accept_loop(self):
         source = MODULE.read_text()
 
@@ -1230,6 +1243,15 @@ class ControlTests(unittest.TestCase):
                 "token_file": "/tmp/ha_token",
                 "control_token_file": "/tmp/ha_token",
                 "controls_enabled": enabled,
+                "vip_addon": "local_vip_agent",
+            },
+            "vips": {
+                "ha": {
+                    "label": "HA VIP",
+                    "address": "192.0.2.14",
+                    "primary": "192.0.2.24",
+                    "secondary": "192.0.2.34",
+                },
             },
             "services": [{
                 "id": "home_assistant",
@@ -1570,6 +1592,219 @@ class ControlTests(unittest.TestCase):
 
         self.assertEqual(status, 404)
         self.assertFalse(payload["ok"])
+
+    def test_vip_control_restarts_the_agent_on_the_active_side(self):
+        audit = []
+        with patch.object(
+            web, "observed_ha_owner", return_value=None
+        ), patch.object(
+            web, "read_token", return_value="secret"
+        ), patch.object(
+            web, "ha_service_call", return_value=(True, "accepted")
+        ) as caller, patch.object(
+            web, "append_control_audit", side_effect=audit.append
+        ):
+            status, payload = web.perform_control(
+                self.control_config(),
+                {"action": "vip"},
+                "192.0.2.9",
+                self.active_controller(),
+                user="admin",
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["result"], "vip_requested")
+        self.assertEqual(payload["side"], "primary")
+        caller.assert_called_once_with(
+            "192.0.2.24",
+            8123,
+            "secret",
+            "hassio",
+            "addon_restart",
+            {"addon": "local_vip_agent"},
+        )
+        self.assertEqual(audit[0]["action"], "vip")
+        self.assertEqual(audit[0]["addon"], "local_vip_agent")
+        self.assertEqual(audit[0]["user"], "admin")
+        self.assertEqual(audit[0]["result"], "success")
+
+    def test_vip_control_starts_the_agent_when_restart_fails(self):
+        audit = []
+        with patch.object(
+            web, "observed_ha_owner", return_value=None
+        ), patch.object(
+            web, "read_token", return_value="secret"
+        ), patch.object(
+            web,
+            "ha_service_call",
+            side_effect=[
+                (False, "Home Assistant returned HTTP 400."),
+                (True, "Home Assistant accepted addon_start."),
+            ],
+        ) as caller, patch.object(
+            web, "append_control_audit", side_effect=audit.append
+        ):
+            status, payload = web.perform_control(
+                self.control_config(),
+                {"action": "vip"},
+                "192.0.2.9",
+                self.active_controller(),
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(caller.call_count, 2)
+        self.assertEqual(
+            caller.call_args_list[0].args[4], "addon_restart"
+        )
+        self.assertEqual(
+            caller.call_args_list[1].args[4], "addon_start"
+        )
+        self.assertEqual(audit[0]["result"], "success")
+
+    def test_vip_control_refuses_when_the_vip_is_on_the_other_side(self):
+        with patch.object(
+            web, "observed_ha_owner", return_value="secondary"
+        ), patch.object(web, "ha_service_call") as caller:
+            status, payload = web.perform_control(
+                self.control_config(),
+                {"action": "vip"},
+                "192.0.2.9",
+                self.active_controller(),
+            )
+
+        self.assertEqual(status, 409)
+        self.assertIn("secondary", payload["error"])
+        caller.assert_not_called()
+
+    def test_vip_control_repairs_a_missing_vip_from_the_radio_owner(self):
+        controller = {
+            "state": "NOT INITIALISED",
+            "owner": "UNKNOWN",
+            "validation": "NOT INITIALISED",
+        }
+        with patch.object(
+            web, "observed_ha_owner", return_value=None
+        ), patch.object(
+            web,
+            "radio_control_state",
+            return_value={
+                "owner": "primary",
+                "consistent": True,
+                "fresh": True,
+            },
+        ), patch.object(
+            web, "read_token", return_value="secret"
+        ), patch.object(
+            web, "ha_service_call", return_value=(True, "accepted")
+        ) as caller, patch.object(web, "append_control_audit"):
+            status, payload = web.perform_control(
+                self.control_config(),
+                {"action": "vip"},
+                "192.0.2.9",
+                controller,
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["side"], "primary")
+        caller.assert_called_once_with(
+            "192.0.2.24",
+            8123,
+            "secret",
+            "hassio",
+            "addon_restart",
+            {"addon": "local_vip_agent"},
+        )
+
+    def test_vip_control_refuses_when_the_active_side_is_unknown(self):
+        controller = {
+            "state": "NOT INITIALISED",
+            "owner": "UNKNOWN",
+            "validation": "NOT INITIALISED",
+        }
+        with patch.object(
+            web, "observed_ha_owner", return_value=None
+        ), patch.object(
+            web,
+            "radio_control_state",
+            return_value={
+                "owner": None,
+                "consistent": None,
+                "fresh": False,
+            },
+        ), patch.object(web, "ha_service_call") as caller:
+            status, payload = web.perform_control(
+                self.control_config(),
+                {"action": "vip"},
+                "192.0.2.9",
+                controller,
+            )
+
+        self.assertEqual(status, 409)
+        self.assertIn("unknown", payload["error"])
+        caller.assert_not_called()
+
+    def test_vip_control_refuses_when_controls_are_disabled(self):
+        status, payload = web.perform_control(
+            self.control_config(False),
+            {"action": "vip"},
+            "192.0.2.9",
+            self.active_controller(),
+        )
+
+        self.assertEqual(status, 403)
+        self.assertFalse(payload["ok"])
+
+    def test_vip_control_status_is_enabled_when_the_vip_is_missing(self):
+        controller = {
+            "state": "NOT INITIALISED",
+            "owner": "UNKNOWN",
+            "validation": "NOT INITIALISED",
+        }
+        with patch.object(
+            web,
+            "radio_control_state",
+            return_value={
+                "owner": "primary",
+                "consistent": True,
+                "fresh": True,
+            },
+        ):
+            status = web.vip_control_status(
+                self.control_config(), controller, None
+            )
+
+        self.assertTrue(status["enabled"])
+        self.assertEqual(status["side"], "primary")
+        self.assertEqual(status["address"], "192.0.2.14")
+        self.assertEqual(status["addon"], "local_vip_agent")
+
+    def test_vip_control_status_is_disabled_when_vip_is_on_the_other_side(self):
+        status = web.vip_control_status(
+            self.control_config(), self.active_controller(), "secondary"
+        )
+
+        self.assertFalse(status["enabled"])
+        self.assertIn("secondary", status["reason"])
+
+    def test_vip_control_status_is_none_when_controls_are_disabled(self):
+        self.assertIsNone(
+            web.vip_control_status(
+                self.control_config(False),
+                self.active_controller(),
+                "primary",
+            )
+        )
+
+    def test_vip_control_status_requires_an_addon(self):
+        config = self.control_config()
+        del config["ha"]["vip_addon"]
+
+        status = web.vip_control_status(
+            config, self.active_controller(), "primary"
+        )
+
+        self.assertFalse(status["enabled"])
+        self.assertIn("add-on", status["reason"])
 
     def test_ha_service_call_posts_to_the_addon_endpoint(self):
         captured = {}

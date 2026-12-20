@@ -46,7 +46,7 @@ OPTIONAL_KEYS = {
     "ha": {
         "token_file", "control_token_file", "controls_enabled",
         "zigbee2mqtt_entity", "otbr_entity",
-        "zigbee2mqtt_addon", "otbr_addon",
+        "zigbee2mqtt_addon", "otbr_addon", "vip_addon",
         "auth_enabled", "auth_file", "cookie_secure",
         "session_timeout_seconds",
         "tls_enabled", "tls_cert_file", "tls_key_file",
@@ -60,6 +60,7 @@ HA_DEFAULTS = {
     "otbr_entity": "binary_sensor.openthread_border_router_running",
     "zigbee2mqtt_addon": "45df7312_zigbee2mqtt",
     "otbr_addon": "core_openthread_border_router",
+    "vip_addon": "local_vip_agent",
     "auth_enabled": False,
     "auth_file": "/etc/ha-ha/auth.json",
     "cookie_secure": False,
@@ -132,7 +133,7 @@ def validate_ha(ha):
         ):
             fail(f"ha.{key} must be a Home Assistant entity ID")
 
-    for key in ("zigbee2mqtt_addon", "otbr_addon"):
+    for key in ("zigbee2mqtt_addon", "otbr_addon", "vip_addon"):
         addon = ha.get(key)
         if addon is not None and (
             not isinstance(addon, str)

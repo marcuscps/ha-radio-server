@@ -5,6 +5,9 @@ let csrfToken = null;
 let controlsEnabled = false;
 let authEnabled = false;
 let logoutWired = false;
+let vipWired = false;
+let currentVip = null;
+let currentVipRefresh = null;
 
 function statusClass(value) {
   const name = String(value ?? "UNKNOWN")
@@ -113,6 +116,17 @@ function updateControlDialog() {
   const state = controlDialogState;
   if (!refs || !state) return;
 
+  if (state.mode === "vip") {
+    refs.confirmLabel.hidden = true;
+    refs.warning.textContent =
+      `Restart ${state.control.addon} on the ${state.side.label} side to re-assert ${state.control.address}. This does not move the VIP to another host.`;
+    refs.submit.disabled = controlDialogBusy;
+    refs.submit.textContent = "Re-assert VIP";
+    refs.submit.classList.remove("danger");
+    refs.submit.classList.add("primary");
+    return;
+  }
+
   const action = state.running ? "stop" : "start";
   const requireTyping = action === "stop";
 
@@ -144,6 +158,7 @@ function openControlDialog(check, side, control, refresh) {
 
   const running = control.action === "stop";
   controlDialogState = {
+    mode: "check",
     check,
     side,
     control,
@@ -173,13 +188,51 @@ function openControlDialog(check, side, control, refresh) {
   }
 }
 
+function openVipDialog(vip, refresh) {
+  const refs = ensureControlDialog();
+  if (!refs) {
+    setControlMessage("The control dialog is unavailable.", true);
+    return;
+  }
+  if (refs.dialog.open) return;
+
+  controlDialogState = {
+    mode: "vip",
+    action: "vip",
+    check: { id: "vip", label: "HA VIP" },
+    side: { label: vip.side || "active" },
+    control: vip,
+    refresh,
+    running: false,
+    confirmName: "HA VIP",
+  };
+  controlDialogBusy = false;
+
+  const present = Boolean(vip.observed && vip.observed === vip.side);
+  refs.title.textContent = "Re-assert HA VIP";
+  refs.description.textContent =
+    `Active Home Assistant (${vip.side || "unknown"}) · ${vip.address || "HA VIP"}`;
+  refs.current.textContent = present ? "Present" : "Not detected";
+  refs.current.className = present ? "HEALTHY" : "UNKNOWN";
+  refs.confirmInput.value = "";
+  refs.confirmInput.disabled = false;
+  refs.cancel.disabled = false;
+  refs.error.textContent = "";
+  refs.submit.classList.remove("primary", "danger");
+
+  refs.dialog.showModal();
+  updateControlDialog();
+  refs.submit.focus();
+}
+
 async function submitControlDialog(event) {
   event.preventDefault();
   const refs = ensureControlDialog();
   const state = controlDialogState;
   if (!refs || !state || controlDialogBusy) return;
 
-  const action = state.running ? "stop" : "start";
+  const isVip = state.mode === "vip";
+  const action = isVip ? "vip" : (state.running ? "stop" : "start");
   const typed = refs.confirmInput.value.trim().toLowerCase()
     === state.confirmName.toLowerCase();
   if (action === "stop" && !typed) {
@@ -195,19 +248,33 @@ async function submitControlDialog(event) {
   refs.submit.textContent = "Requesting…";
 
   try {
-    const result = await postControl({
-      service: state.control.service || "home_assistant",
-      check: state.check.id,
-      action,
-      csrf: csrfToken,
-      token: controlToken,
-    });
-    let verb = action === "start" ? "Started" : "Stopped";
-    if (result.result === "already_running") verb = "Already running";
-    if (result.result === "already_stopped") verb = "Already stopped";
-    setControlMessage(
-      result.message || `${verb} ${state.confirmName}.`,
+    const result = await postControl(
+      isVip
+        ? {
+          action: "vip",
+          csrf: csrfToken,
+          token: controlToken,
+        }
+        : {
+          service: state.control.service || "home_assistant",
+          check: state.check.id,
+          action,
+          csrf: csrfToken,
+          token: controlToken,
+        },
     );
+    if (isVip) {
+      setControlMessage(
+        result.message || `Requested HA VIP re-assert on ${state.side.label}.`,
+      );
+    } else {
+      let verb = action === "start" ? "Started" : "Stopped";
+      if (result.result === "already_running") verb = "Already running";
+      if (result.result === "already_stopped") verb = "Already stopped";
+      setControlMessage(
+        result.message || `${verb} ${state.confirmName}.`,
+      );
+    }
     refs.dialog.close();
     if (typeof state.refresh === "function") state.refresh();
   } catch (error) {
@@ -371,6 +438,33 @@ function wireLogout() {
   logoutWired = true;
 }
 
+function renderVipControl(vip, refresh) {
+  const box = document.getElementById("vip-control");
+  if (!box) return;
+  box.hidden = !vip;
+  currentVip = vip || null;
+  currentVipRefresh = refresh;
+  if (!vip) return;
+
+  const address = document.getElementById("vip-control-address");
+  if (address) address.textContent = vip.address || "";
+  const reason = document.getElementById("vip-control-reason");
+  if (reason) reason.textContent = vip.enabled ? "" : (vip.reason || "");
+
+  const button = document.getElementById("vip-control-button");
+  if (!button) return;
+  button.disabled = !vip.enabled;
+  button.title = vip.enabled ? "" : (vip.reason || "");
+  if (!vipWired) {
+    button.addEventListener("click", () => {
+      if (currentVip?.enabled) {
+        openVipDialog(currentVip, currentVipRefresh);
+      }
+    });
+    vipWired = true;
+  }
+}
+
 export function renderStatus(data, refresh) {
   controlsEnabled = Boolean(data.control?.enabled);
   controlToken = data.control?.token || null;
@@ -449,5 +543,6 @@ export function renderStatus(data, refresh) {
     refresh,
   );
   factList(document.getElementById("infrastructure"), data.infrastructure);
+  renderVipControl(data.control?.vip, refresh);
   renderEvents(document.getElementById("events"), data.events);
 }

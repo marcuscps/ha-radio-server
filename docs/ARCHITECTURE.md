@@ -269,7 +269,19 @@ TLS is disabled unless `ha.tls_enabled` is `true`. When enabled, `web.py` wraps 
 - The timer is enabled only while `ha.tls_enabled` is true. The repository uses a systemd timer rather than cron so the job uses the same journal, sandboxing model and service restart controls as the rest of the stack.
 - If TLS terminates at a reverse proxy instead, leave `ha.tls_enabled` false and set `ha.cookie_secure` true. In that topology the proxy-to-dashboard hop is plaintext unless the dashboard is also given TLS.
 
-The control token path is `ha.control_token_file`, defaulting to `ha.token_file`. It must belong to a Home Assistant admin user; a token that can read entity states is not necessarily allowed to call Supervisor services. `install.sh` warns if the token is missing or unreadable when controls are enabled. Enabling controls does not enable host switching, failover or radio ownership changes; those remain manual operations outside this page.
+The control token path is `ha.control_token_file`, defaulting to `ha.token_file`. It must belong to a Home Assistant admin user; a token that can read entity states is not necessarily allowed to call Supervisor services. `install.sh` warns if the token is missing or unreadable when controls is enabled. Enabling controls does not enable host switching, failover or radio ownership changes; those remain manual operations outside this page.
+
+#### HA VIP assertion
+
+HAOS does not persist an address added with `ip addr add`; a reboot of the HA guest clears the VIP even though HA core and the monitored host address stay healthy. `addons/vip-agent` is a small local Home Assistant add-on that keeps the VIP present on the host that should own it:
+
+- `host_network: true` and only the `NET_ADMIN` privilege; no listener, credentials, Docker access or Supervisor token.
+- `startup: system` and `boot: auto`, so it starts before HA core and runs with the host network namespace.
+- The `address` option must be a CIDR value (for example `192.0.2.14/32`); the add-on fails closed while it is empty. `interface` is optional and defaults to the interface of the default route. `check_interval` defaults to 30 seconds.
+- At each check it runs `ip addr replace` only when the address is missing. It never removes the address when the container stops, because stopping only the agent must not cause an outage.
+- Install and run it only on the side that should own the VIP. Starting it on the standby while the primary still owns the VIP would create a duplicate address; during a planned failover, stop it on the old side first. This is manual; the add-on performs no election or failover.
+
+When `ha.controls_enabled` is true, the Infrastructure panel shows a **Re-assert HA VIP** button. It calls `hassio.addon_restart` (falling back to `hassio.addon_start`) for the slug in `ha.vip_addon` (default `local_vip_agent`) on the active HA side. The action is offered only when a recorded active owner exists, or when the controller has no owner and a fresh, consistent radio owner or observed HA VIP owner identifies the active side; it is refused when the HA VIP is observed on the other side or the active side is unknown. It restarts only the VIP agent on the active side and never moves the VIP to another host. The call is recorded in the control audit log with action `vip`.
 
 The `services` list is required and must be non-empty. There is no built-in fallback: a configuration without services is rejected rather than silently monitoring less than intended.
 
@@ -395,7 +407,7 @@ The dashboard runs as `ha-ha-web.service`:
 - Dashboard firewall source: rendered from `config/templates/ha-ha/ha-dashboard.nft`; installed as `/etc/ha-dashboard.nft`.
 - The firewall allows loopback, the sources in `endpoints.dashboard_clients` (which defaults to the two NPM addresses), and always the VPN client network `192.168.3.0/24`. Set `dashboard_clients` in `DEFS.json` to allow additional direct management access; the VPN network is appended by the generator and cannot be removed.
 - The page loads only same-origin HTML, CSS and ES modules. The Content-Security-Policy disallows inline scripts and styles.
-- `POST` is rejected with HTTP 405 except for `/api/login`, `/api/logout` and `/api/control`. Control is available only when `ha.controls_enabled` is true; it can start or stop the configured HA radio apps on the active side and cannot switch hosts, failover, or change radio ownership.
+- `POST` is rejected with HTTP 405 except for `/api/login`, `/api/logout` and `/api/control`. Control is available only when `ha.controls_enabled` is true; it can start or stop the configured HA radio apps on the active side and restart the HA VIP agent on the active side, and cannot switch hosts, failover, or change radio ownership.
 - When `ha.auth_enabled` is true, the credential file is `/etc/ha-ha/auth.json` by default, owned `root:ha-monitor` with mode `0640`. `install.sh` refuses to install with authentication enabled if that file is missing or unreadable by `ha-monitor`. Create it with `sudo python3 /opt/ha-ha/set-password.py` (or the repository copy before the first authenticated install).
 - When `ha.tls_enabled` is true, the certificate and key default to `/etc/ha-ha/tls/server.crt` and `/etc/ha-ha/tls/server.key`, owned `root:ha-monitor` (key mode `0640`). `install.sh` refuses to install if either file is missing or unreadable by `ha-monitor`. Create them with `sudo python3 /opt/ha-ha/make-cert.py --ip <radio-server-ip>`, then set `ha.cookie_secure` to true.
 - With TLS enabled, `install.sh` enables `ha-ha-certificate-renew.timer`. It runs daily, renews when fewer than 30 days remain, keeps the CA, and restarts only `ha-ha-web.service` after a renewal. The timer is disabled when local TLS is disabled. Certificates created before renewal support are upgraded on the first renewal, which writes the missing name metadata.

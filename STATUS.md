@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 9 December 2026
+Last updated: 20 December 2026
 
 This document distinguishes observed facts from planned work. It is not evidence that untested failover behaviour works.
 
@@ -62,8 +62,9 @@ The dashboard also reports observed infrastructure ownership:
 - When `ha.auth_enabled` is `true`, the dashboard requires a local sign-in before any page or API request. One operator record is stored as a salted PBKDF2 hash in `/etc/ha-ha/auth.json`; sessions are in-process, the cookie is `HttpOnly`/`SameSite=Strict`, and controls require a per-session CSRF token. Sign-in fails closed if the credential file is missing, and `/api/status` stops exposing the per-process control token.
 - When `ha.tls_enabled` is `true`, the dashboard serves HTTPS only, using a certificate and key under `/etc/ha-ha/tls`. `make-cert.py` creates a private CA and a server certificate with DNS and IP SAN entries; `install.sh` refuses to start with TLS enabled if the files are missing or unreadable by `ha-monitor`. Clients that do not trust the CA will show a certificate warning until it is installed. `ha-ha-certificate-renew.timer` checks daily and renews the server certificate within 30 days of expiry without replacing the CA.
 - HA and NPM VIP ownership is inferred from ARP/neighbour MAC comparison, not from a control path. It reports the detected side and MAC, and flags a side that disagrees with the recorded owner.
+- The HA VIP is restored after an HA reboot by the local `addons/vip-agent` add-on, which asserts the configured `/32` on the host with `NET_ADMIN` at boot and re-checks every 30 seconds. It is installed manually on the active HA side only; it performs no election or failover. When controls are enabled, the dashboard also offers a guarded **Re-assert HA VIP** action that restarts this agent on the active side and audits the request.
 - Radio ownership is published by the root `ha-radio-status.timer`, which runs `radio-ownerctl status --json` every 10 seconds and writes `/var/lib/ha-resilience/radio-status.json` for the unprivileged dashboard.
-- Neither path can acquire, release or transfer ownership.
+- No monitoring or repair path can acquire, release or transfer radio ownership, move the VIP to another host, or perform failover.
 
 ## 2. Host status
 
@@ -147,6 +148,7 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [x] Read-only host probe agent for Proxmox and NAS container, LXC, systemd, process and ping state.
 - [x] Static dashboard assets with a service health and ownership view, read-only unless controls are enabled.
 - [x] Read-only VIP ownership detection by ARP/neighbour MAC comparison.
+- [x] HA VIP assertion add-on for the active guest plus guarded active-side **Re-assert HA VIP** dashboard action, disabled by default with controls and audited.
 - [x] Read-only radio ownership status collector for the unprivileged dashboard.
 - [x] Single-instance service rows for non-redundant services such as Frigate.
 - [x] Configuration generator and non-disruptive `install.sh`.
@@ -188,7 +190,8 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [ ] Validate NAS-to-Proxmox fencing in a controlled maintenance window.
 - [ ] Design safe standby promotion and radio ownership transfer.
 - [ ] Design safe failback with 300-second primary stability.
-- [ ] Implement HA virtual IP management inside the active guest.
+- [ ] Deploy and verify the HA VIP agent add-on on the primary guest and confirm the VIP returns after an HA/HAOS reboot.
+- [ ] Determine how the NPM VIP is managed on the NPM host and whether it also needs a boot-time assertion.
 - [ ] Test split-brain prevention and failure scenarios.
 
 ## 7. Explicitly not tested or authorised
