@@ -541,7 +541,7 @@ export function renderStatus(data, refresh) {
     }
   }
 
-  const ownership = document.getElementById("ownership");
+  const ownership = document.getElementById("controller-status");
   ownership.replaceChildren();
 
   const controller = data.controller || {};

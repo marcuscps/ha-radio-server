@@ -388,12 +388,15 @@ This is an inference, not proof of exclusivity. It assumes the VIP uses the owni
 
 The dashboard reports the recorded owner and firewall owner IPs through the `RADIO` pill on the Host row. A recorded owner that disagrees with the firewall is a problem under the rocker; collector errors, a missing owner or a status file older than 60 seconds are also problem states under the rocker. The collector only calls the existing read-only `status` command; it never acquires, releases or takes over ownership.
 
-**Ownership panel.** The top panel separates recorded from observed ownership.
+**Panel order and controller status.** The Service ownership and health switchboard is the first panel, because service health and ownership are the primary operational view. Infrastructure verification and Recent controller events follow.
+
+A compact **Controller status** panel sits at the bottom for provenance and diagnostics rather than day-to-day monitoring. It separates recorded from observed ownership:
 
 - `Controller state` is the controller's validated state.
 - `Active owner` is labelled `recorded` when the controller has an active recorded owner. When the controller has no owner (`NOT INITIALISED` or `UNKNOWN`), the owner is inferred from the HA VIP and radio status and labelled `observed`, but only when the radio collector is fresh, consistent and records the same side. Otherwise it stays `UNKNOWN`.
 - `Last state update` is the controller's `updated_at`, or `never recorded`.
 - `Last ownership check` is the radio collector's `checked_at`, or `not available`.
+- `Monitor service` is the monitor's current state.
 
 The panel explains the provenance so an observed owner is never presented as a controller decision. It does not initialise or mutate controller state.
 

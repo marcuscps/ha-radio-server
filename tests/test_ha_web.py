@@ -256,6 +256,22 @@ class DashboardTests(unittest.TestCase):
         )
         self.assertIn("drops under the rocker in a warning colour", page)
 
+    def test_services_panel_is_first_and_controller_status_is_last(self):
+        page = (DASHBOARD / "index.html").read_text()
+        script = (DASHBOARD / "ui.js").read_text()
+
+        self.assertNotIn('id="ownership"', page)
+        self.assertIn('id="controller-status"', page)
+        self.assertIn('getElementById("controller-status")', script)
+        self.assertIn("Controller status", page)
+        order = [
+            page.index('aria-labelledby="services-heading"'),
+            page.index('aria-labelledby="infra-heading"'),
+            page.index('aria-labelledby="events-heading"'),
+            page.index('aria-labelledby="controller-heading"'),
+        ]
+        self.assertEqual(order, sorted(order))
+
     def test_vip_pill_opens_the_reassert_dialog(self):
         page = (DASHBOARD / "index.html").read_text()
         infra = page.split(
