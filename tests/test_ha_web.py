@@ -889,7 +889,10 @@ class DashboardTests(unittest.TestCase):
 
         self.assertEqual(row["primary"]["health"], "DEGRADED")
         self.assertEqual(row["secondary"]["health"], "HEALTHY")
-        self.assertIn("Home Assistant=DEGRADED", row["primary"]["detail"])
+        self.assertIn(
+            "Home Assistant=DEGRADED (OTBR=UNHEALTHY)",
+            row["primary"]["detail"],
+        )
 
     def test_dns_probe_reports_resolution(self):
         with patch.object(

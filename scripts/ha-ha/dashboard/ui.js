@@ -325,10 +325,11 @@ function checkPills(checks, side, refresh) {
 function healthCell(side, refresh) {
   const cell = element("div", "switch-cell");
   cell.append(element("span", "switch-cell-label", side.label));
+  const detail = side.detail || side.reason || side.health;
   const line = element("div", `health-line ${statusClass(side.health)}`);
-  line.title = side.detail;
+  line.title = detail;
   line.setAttribute("role", "img");
-  line.setAttribute("aria-label", `${side.label}: ${side.health}. ${side.detail}`);
+  line.setAttribute("aria-label", `${side.label}: ${side.health}. ${detail}`);
   cell.append(line);
   if (Array.isArray(side.checks) && side.checks.length) {
     cell.append(checkPills(side.checks, side, refresh));

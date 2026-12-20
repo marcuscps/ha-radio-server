@@ -2003,6 +2003,27 @@ def service_side_health(service, service_id, side, side_spec, results):
     )
 
 
+def service_side_reason(service, service_id, side, side_spec, results):
+    """Describe which parts of a service side are not healthy."""
+    stopped = expected_stopped(side_spec)
+    reasons = []
+    core_status = health(
+        results.get(f"service:{service_id}:{side}"), stopped
+    )
+    if core_status not in {"HEALTHY", "STANDBY"}:
+        reasons.append(f"HA core={core_status}")
+
+    for check in service_checks(service):
+        if check_side_probe(check, side) is None:
+            continue
+        label = check.get("label") or check["id"]
+        value = results.get(f"check:{service_id}:{side}:{check['id']}")
+        state = health(value, stopped)
+        if state not in {"HEALTHY", "STANDBY"}:
+            reasons.append(f"{label}={state}")
+    return ", ".join(reasons)
+
+
 def build_service_rows(services, results, components, control=None):
     rows = []
 
@@ -2104,6 +2125,7 @@ def build_host_row(services, results, controller_data, stopped_hosts=()):
                 results.get("host:proxmox"),
                 "proxmox" in stopped_hosts,
             ),
+            None,
         ),
         (
             "Primary HAOS",
@@ -2111,12 +2133,14 @@ def build_host_row(services, results, controller_data, stopped_hosts=()):
                 results.get("host:primary_ha"),
                 "primary_ha" in stopped_hosts,
             ),
+            None,
         ),
     ]
     secondary_checks = [
         (
             "NAS",
             health(results.get("host:nas"), "nas" in stopped_hosts),
+            None,
         ),
         (
             "Standby HAOS",
@@ -2124,6 +2148,7 @@ def build_host_row(services, results, controller_data, stopped_hosts=()):
                 results.get("host:standby_ha"),
                 "standby_ha" in stopped_hosts,
             ),
+            None,
         ),
     ]
 
@@ -2143,23 +2168,30 @@ def build_host_row(services, results, controller_data, stopped_hosts=()):
                 isinstance(side_spec, dict)
                 and isinstance(side_spec.get("probe"), dict)
             ):
-                checks.append((
-                    label,
-                    service_side_health(
+                state = service_side_health(
+                    service, service_id, side, side_spec, results
+                )
+                reason = None
+                if state not in {"HEALTHY", "STANDBY"}:
+                    reason = service_side_reason(
                         service, service_id, side, side_spec, results
-                    ),
-                ))
+                    )
+                checks.append((label, state, reason))
 
     def summarise(checks):
-        return "; ".join(
-            f"{label}={state}" for label, state in checks
-        )
+        parts = []
+        for label, state, reason in checks:
+            text = f"{label}={state}"
+            if reason:
+                text += f" ({reason})"
+            parts.append(text)
+        return "; ".join(parts)
 
     primary = aggregate_health(
-        *(host_health(state) for _, state in primary_checks)
+        *(host_health(state) for _, state, _ in primary_checks)
     )
     secondary = aggregate_health(
-        *(host_health(state) for _, state in secondary_checks)
+        *(host_health(state) for _, state, _ in secondary_checks)
     )
 
     owner = str(controller_data.get("owner", "UNKNOWN")).lower()

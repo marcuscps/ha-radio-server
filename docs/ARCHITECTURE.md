@@ -231,6 +231,8 @@ The token path is `ha.token_file` in the definitions (default `/etc/ha-ha/ha_tok
 
 #### HA radio app controls
 
+Each health line's tooltip reports the detailed state. For a service with checks that is the core state plus each check, and the Host row summary appends the failing component details (for example `Home Assistant=DEGRADED (OTBR=UNHEALTHY)`) so a degraded host explains why.
+
 The dashboard is read-only unless `ha.controls_enabled` is explicitly set to `true`. When enabled, the `Z2M` and `OTBR` pills on the **active** Home Assistant side become buttons. Clicking one opens a dialog showing the current state and a single action button: **Stop** while the app is running, **Start** while it is stopped. Stopping additionally requires typing the app name (`Zigbee2MQTT` or `OTBR`). The dashboard then calls `hassio.addon_start` or `hassio.addon_stop` through the Home Assistant REST API with the add-on slug from `ha.zigbee2mqtt_addon` or `ha.otbr_addon`.
 
 Controls are deliberately narrow:
