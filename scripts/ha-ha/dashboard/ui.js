@@ -118,10 +118,11 @@ function updateControlDialog() {
 
   if (state.mode === "vip") {
     refs.confirmLabel.hidden = true;
+    const owner = state.control.owner_address || "the active host address";
     refs.warning.textContent =
-      `Restart ${state.control.addon} on the ${state.side.label} side to re-assert ${state.control.address}. This does not move the VIP to another host.`;
+      `Set ${state.control.addon} owner_address to ${owner} on the ${state.side.label} side, then restart it to assert ${state.control.address}. This does not move the VIP to another host.`;
     refs.submit.disabled = controlDialogBusy;
-    refs.submit.textContent = "Re-assert VIP";
+    refs.submit.textContent = "Set owner and re-assert";
     refs.submit.classList.remove("danger");
     refs.submit.classList.add("primary");
     return;

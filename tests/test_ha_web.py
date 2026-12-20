@@ -1,7 +1,11 @@
+import base64
+import hashlib
 import importlib.util
 import io
 import json
+import socket
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1600,6 +1604,9 @@ class ControlTests(unittest.TestCase):
         ), patch.object(
             web, "read_token", return_value="secret"
         ), patch.object(
+            web, "hassio_addon_set_options",
+            return_value=(True, "Updated add-on options: address, owner_address."),
+        ) as setter, patch.object(
             web, "ha_service_call", return_value=(True, "accepted")
         ) as caller, patch.object(
             web, "append_control_audit", side_effect=audit.append
@@ -1615,6 +1622,14 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(payload["result"], "vip_requested")
         self.assertEqual(payload["side"], "primary")
+        self.assertEqual(payload["owner_address"], "192.0.2.24")
+        setter.assert_called_once_with(
+            "192.0.2.24",
+            8123,
+            "secret",
+            "local_vip_agent",
+            {"address": "192.0.2.14/32", "owner_address": "192.0.2.24"},
+        )
         caller.assert_called_once_with(
             "192.0.2.24",
             8123,
@@ -1627,6 +1642,62 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(audit[0]["addon"], "local_vip_agent")
         self.assertEqual(audit[0]["user"], "admin")
         self.assertEqual(audit[0]["result"], "success")
+        self.assertEqual(audit[0]["owner_address"], "192.0.2.24")
+
+    def test_vip_control_sets_the_secondary_owner_address(self):
+        with patch.object(
+            web, "observed_ha_owner", return_value=None
+        ), patch.object(
+            web, "read_token", return_value="secret"
+        ), patch.object(
+            web, "hassio_addon_set_options",
+            return_value=(True, "updated"),
+        ) as setter, patch.object(
+            web, "ha_service_call", return_value=(True, "accepted")
+        ), patch.object(web, "append_control_audit"):
+            status, payload = web.perform_control(
+                self.control_config(),
+                {"action": "vip"},
+                "192.0.2.9",
+                self.active_controller("secondary"),
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["side"], "secondary")
+        self.assertEqual(payload["owner_address"], "192.0.2.34")
+        setter.assert_called_once_with(
+            "192.0.2.34",
+            8123,
+            "secret",
+            "local_vip_agent",
+            {"address": "192.0.2.14/32", "owner_address": "192.0.2.34"},
+        )
+
+    def test_vip_control_refuses_to_restart_when_options_fail(self):
+        audit = []
+        with patch.object(
+            web, "observed_ha_owner", return_value=None
+        ), patch.object(
+            web, "read_token", return_value="secret"
+        ), patch.object(
+            web, "hassio_addon_set_options",
+            return_value=(False, "Unable to set options."),
+        ), patch.object(
+            web, "ha_service_call"
+        ) as caller, patch.object(
+            web, "append_control_audit", side_effect=audit.append
+        ):
+            status, payload = web.perform_control(
+                self.control_config(),
+                {"action": "vip"},
+                "192.0.2.9",
+                self.active_controller(),
+            )
+
+        self.assertEqual(status, 502)
+        self.assertIn("Unable to set options", payload["error"])
+        caller.assert_not_called()
+        self.assertEqual(audit[0]["result"], "failure")
 
     def test_vip_control_starts_the_agent_when_restart_fails(self):
         audit = []
@@ -1634,6 +1705,9 @@ class ControlTests(unittest.TestCase):
             web, "observed_ha_owner", return_value=None
         ), patch.object(
             web, "read_token", return_value="secret"
+        ), patch.object(
+            web, "hassio_addon_set_options",
+            return_value=(True, "updated"),
         ), patch.object(
             web,
             "ha_service_call",
@@ -1664,7 +1738,8 @@ class ControlTests(unittest.TestCase):
     def test_vip_control_refuses_when_the_vip_is_on_the_other_side(self):
         with patch.object(
             web, "observed_ha_owner", return_value="secondary"
-        ), patch.object(web, "ha_service_call") as caller:
+        ), patch.object(web, "hassio_addon_set_options") as setter, \
+                patch.object(web, "ha_service_call") as caller:
             status, payload = web.perform_control(
                 self.control_config(),
                 {"action": "vip"},
@@ -1674,6 +1749,7 @@ class ControlTests(unittest.TestCase):
 
         self.assertEqual(status, 409)
         self.assertIn("secondary", payload["error"])
+        setter.assert_not_called()
         caller.assert_not_called()
 
     def test_vip_control_repairs_a_missing_vip_from_the_radio_owner(self):
@@ -1694,6 +1770,9 @@ class ControlTests(unittest.TestCase):
             },
         ), patch.object(
             web, "read_token", return_value="secret"
+        ), patch.object(
+            web, "hassio_addon_set_options",
+            return_value=(True, "updated"),
         ), patch.object(
             web, "ha_service_call", return_value=(True, "accepted")
         ) as caller, patch.object(web, "append_control_audit"):
@@ -1776,6 +1855,7 @@ class ControlTests(unittest.TestCase):
         self.assertTrue(status["enabled"])
         self.assertEqual(status["side"], "primary")
         self.assertEqual(status["address"], "192.0.2.14")
+        self.assertEqual(status["owner_address"], "192.0.2.24")
         self.assertEqual(status["addon"], "local_vip_agent")
 
     def test_vip_control_status_is_disabled_when_vip_is_on_the_other_side(self):
@@ -1805,6 +1885,144 @@ class ControlTests(unittest.TestCase):
 
         self.assertFalse(status["enabled"])
         self.assertIn("add-on", status["reason"])
+
+    def test_hassio_addon_set_options_merges_supervisor_options(self):
+        listener = socket.socket()
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        received = []
+        errors = []
+
+        def read_client_text(conn):
+            first, second = web._recv_exact(conn, 2)
+            if (first & 0x0F) != 1 or not (second & 0x80):
+                raise AssertionError("expected a masked text frame")
+            length = second & 0x7F
+            if length == 126:
+                length = int.from_bytes(web._recv_exact(conn, 2), "big")
+            elif length == 127:
+                length = int.from_bytes(web._recv_exact(conn, 8), "big")
+            mask = web._recv_exact(conn, 4)
+            payload = web._recv_exact(conn, length)
+            decoded = bytes(
+                byte ^ mask[index & 3]
+                for index, byte in enumerate(payload)
+            )
+            return json.loads(decoded.decode())
+
+        def send_text(conn, message):
+            payload = json.dumps(message).encode()
+            if len(payload) < 126:
+                header = bytes([0x81, len(payload)])
+            else:
+                header = (
+                    bytes([0x81, 126]) + len(payload).to_bytes(2, "big")
+                )
+            conn.sendall(header + payload)
+
+        def serve():
+            try:
+                conn, _ = listener.accept()
+                with conn:
+                    request = b""
+                    while not request.endswith(b"\r\n\r\n"):
+                        request += conn.recv(1)
+                    key = ""
+                    for line in request.decode("iso-8859-1").split("\r\n"):
+                        if line.lower().startswith("sec-websocket-key:"):
+                            key = line.split(":", 1)[1].strip()
+                    accept = base64.b64encode(
+                        hashlib.sha1(
+                            (key + web.WS_GUID).encode("ascii")
+                        ).digest()
+                    ).decode("ascii")
+                    conn.sendall((
+                        "HTTP/1.1 101 Switching Protocols\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                    ).encode("ascii"))
+                    send_text(conn, {
+                        "type": "auth_required",
+                        "ha_version": "2026.12.0",
+                    })
+                    auth = read_client_text(conn)
+                    received.append(auth)
+                    if auth.get("access_token") != "secret":
+                        send_text(conn, {"type": "auth_invalid"})
+                        return
+                    send_text(conn, {
+                        "type": "auth_ok",
+                        "ha_version": "2026.12.0",
+                    })
+                    info_call = read_client_text(conn)
+                    received.append(info_call)
+                    send_text(conn, {
+                        "id": info_call["id"],
+                        "type": "result",
+                        "success": True,
+                        "result": {
+                            "options": {
+                                "address": "192.0.2.14/32",
+                                "owner_address": "192.0.2.24",
+                                "interface": "",
+                                "check_interval": 60,
+                            },
+                        },
+                    })
+                    options_call = read_client_text(conn)
+                    received.append(options_call)
+                    send_text(conn, {
+                        "id": options_call["id"],
+                        "type": "result",
+                        "success": True,
+                        "result": None,
+                    })
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                listener.close()
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        try:
+            ok, detail = web.hassio_addon_set_options(
+                "127.0.0.1",
+                port,
+                "secret",
+                "local_vip_agent",
+                {
+                    "address": "192.0.2.14/32",
+                    "owner_address": "192.0.2.34",
+                },
+            )
+        finally:
+            thread.join(timeout=5)
+
+        self.assertTrue(ok, detail)
+        self.assertEqual(errors, [])
+        self.assertEqual(received[0]["type"], "auth")
+        self.assertEqual(received[1]["type"], "hassio/api")
+        self.assertEqual(received[1]["method"], "GET")
+        self.assertEqual(
+            received[1]["endpoint"], "/addons/local_vip_agent/info"
+        )
+        self.assertEqual(received[2]["type"], "hassio/api")
+        self.assertEqual(received[2]["method"], "POST")
+        self.assertEqual(
+            received[2]["endpoint"], "/addons/local_vip_agent/options"
+        )
+        self.assertEqual(
+            received[2]["data"]["options"],
+            {
+                "address": "192.0.2.14/32",
+                "owner_address": "192.0.2.34",
+                "interface": "",
+                "check_interval": 60,
+            },
+        )
 
     def test_ha_service_call_posts_to_the_addon_endpoint(self):
         captured = {}

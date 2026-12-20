@@ -57,14 +57,17 @@ of the owning host.
 
 ### Moving the VIP
 
-At the VIP-move step of a planned handover, on the new active host set
-`owner_address` to that host's own address (for example `192.0.2.34`) and
-restart the add-on. The old host must be fenced first. The add-on does not
-elect an owner, detect a failover or move the VIP by itself.
+At the VIP-move step of a planned handover, the old host must be fenced
+first. Then set `owner_address` on the new active host to that host's own
+address (for example `192.0.2.34`) and restart the add-on. The add-on does
+not elect an owner, detect a failover or move the VIP by itself.
 
 When `ha.controls_enabled` is true and `ha.vip_addon` matches the add-on slug
 (`local_vip_agent` by default), the dashboard's **Re-assert HA VIP** button
-restarts this add-on on the active side when the VIP has disappeared without
-a reboot. It refuses to act if the VIP is observed on the other side or the
-active owner is unknown. It still obeys `owner_address`, so on a newly
-promoted host, update `owner_address` before using it.
+does this from the Radio Server. It sets both `address` (the configured HA
+VIP) and `owner_address` (the active host's own address) through the
+Supervisor options API using Home Assistant's admin WebSocket API, then
+restarts the add-on on the active side. It refuses to act if the VIP is
+observed on the other side or the active owner is unknown, and it still
+obeys the host address check. The action is never automatic and is recorded
+in the control audit log.

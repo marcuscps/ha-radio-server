@@ -2,7 +2,9 @@
 """Web dashboard for HA resilience diagnostics."""
 
 import argparse
+import base64
 import concurrent.futures
+import hashlib
 import hmac
 import json
 import logging
@@ -831,6 +833,244 @@ def ha_service_call(
         return False, f"Home Assistant control request failed: {exc}."
 
 
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+WS_MAX_MESSAGE = 65536
+
+
+class SupervisorCallError(Exception):
+    """A Supervisor call through Home Assistant failed."""
+
+
+def _recv_exact(conn, size):
+    chunks = []
+    while size:
+        chunk = conn.recv(size)
+        if not chunk:
+            raise ConnectionError("WebSocket connection closed.")
+        chunks.append(chunk)
+        size -= len(chunk)
+    return b"".join(chunks)
+
+
+def _ws_frame(opcode, payload):
+    header = bytearray([0x80 | opcode])
+    length = len(payload)
+    if length < 126:
+        header.append(0x80 | length)
+    elif length < 65536:
+        header.append(0x80 | 126)
+        header += length.to_bytes(2, "big")
+    else:
+        header.append(0x80 | 127)
+        header += length.to_bytes(8, "big")
+    mask = os.urandom(4)
+    header += mask
+    masked = bytes(
+        byte ^ mask[index & 3] for index, byte in enumerate(payload)
+    )
+    return bytes(header) + masked
+
+
+def _ws_connect(address, port, timeout=CONTROL_TIMEOUT):
+    conn = socket.create_connection((address, port), timeout=timeout)
+    try:
+        conn.settimeout(timeout)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        request = (
+            "GET /api/websocket HTTP/1.1\r\n"
+            f"Host: {address}:{port}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        conn.sendall(request.encode("ascii"))
+        response = bytearray()
+        while not response.endswith(b"\r\n\r\n"):
+            byte = conn.recv(1)
+            if not byte:
+                raise ConnectionError("WebSocket handshake closed.")
+            response += byte
+            if len(response) > 16384:
+                raise ConnectionError("WebSocket handshake too large.")
+
+        lines = bytes(response).decode("iso-8859-1").split("\r\n")
+        status = lines[0].split(" ", 2) if lines else []
+        if len(status) < 2 or status[1] != "101":
+            raise ConnectionError("Home Assistant refused the WebSocket upgrade.")
+        headers = {}
+        for line in lines[1:]:
+            name, _, value = line.partition(":")
+            if name:
+                headers[name.strip().lower()] = value.strip()
+        expected = base64.b64encode(
+            hashlib.sha1((key + WS_GUID).encode("ascii")).digest()
+        ).decode("ascii")
+        if not hmac.compare_digest(
+            headers.get("sec-websocket-accept", ""), expected
+        ):
+            raise ConnectionError(
+                "Home Assistant returned an invalid WebSocket handshake."
+            )
+        return conn
+    except Exception:
+        conn.close()
+        raise
+
+
+class SupervisorWebSocket:
+    """Minimal Home Assistant WebSocket client for hassio/api calls."""
+
+    def __init__(self, conn, token):
+        self.conn = conn
+        self.token = token
+        self.next_id = 0
+        self.authenticated = False
+
+    def close(self):
+        try:
+            self.conn.close()
+        except OSError:
+            pass
+
+    def _send(self, payload):
+        self.conn.sendall(_ws_frame(0x1, json.dumps(payload).encode()))
+
+    def _recv(self):
+        fragments = []
+        while True:
+            first, second = _recv_exact(self.conn, 2)
+            if first & 0x70:
+                raise ConnectionError("Invalid WebSocket frame flags.")
+            final = bool(first & 0x80)
+            opcode = first & 0x0F
+            masked = bool(second & 0x80)
+            length = second & 0x7F
+            if length == 126:
+                length = int.from_bytes(_recv_exact(self.conn, 2), "big")
+            elif length == 127:
+                length = int.from_bytes(_recv_exact(self.conn, 8), "big")
+            if length > WS_MAX_MESSAGE:
+                raise ConnectionError("WebSocket message too large.")
+            mask = _recv_exact(self.conn, 4) if masked else None
+            payload = _recv_exact(self.conn, length) if length else b""
+            if mask is not None:
+                payload = bytes(
+                    byte ^ mask[index & 3]
+                    for index, byte in enumerate(payload)
+                )
+            if opcode == 0x8:
+                raise ConnectionError("WebSocket closed by Home Assistant.")
+            if opcode == 0x9:
+                self.conn.sendall(_ws_frame(0xA, payload))
+                continue
+            if opcode == 0xA:
+                continue
+            if opcode == 0x1:
+                fragments = [payload]
+                if final:
+                    break
+            elif opcode == 0x0:
+                if not fragments:
+                    raise ConnectionError("Unexpected continuation frame.")
+                fragments.append(payload)
+                if final:
+                    break
+            else:
+                raise ConnectionError("Unexpected WebSocket opcode.")
+        try:
+            return json.loads(b"".join(fragments).decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ConnectionError("Invalid WebSocket JSON response.") from exc
+
+    def _authenticate(self):
+        hello = self._recv()
+        if hello.get("type") != "auth_required":
+            raise SupervisorCallError(
+                "Home Assistant did not request WebSocket authentication."
+            )
+        self._send({"type": "auth", "access_token": self.token})
+        reply = self._recv()
+        if reply.get("type") == "auth_invalid":
+            raise SupervisorCallError(
+                "Home Assistant rejected the control token over WebSocket."
+            )
+        if reply.get("type") != "auth_ok":
+            raise SupervisorCallError(
+                "Home Assistant WebSocket authentication failed."
+            )
+        self.authenticated = True
+
+    def call(self, method, endpoint, data=None):
+        if not self.authenticated:
+            self._authenticate()
+        self.next_id += 1
+        request_id = self.next_id
+        message = {
+            "id": request_id,
+            "type": "hassio/api",
+            "endpoint": endpoint,
+            "method": method,
+        }
+        if data is not None:
+            message["data"] = data
+        self._send(message)
+        while True:
+            reply = self._recv()
+            if reply.get("id") != request_id:
+                continue
+            if reply.get("type") != "result":
+                raise SupervisorCallError(
+                    "Home Assistant returned an unexpected WebSocket response."
+                )
+            if not reply.get("success"):
+                error = reply.get("error")
+                detail = (
+                    error.get("message")
+                    if isinstance(error, dict)
+                    else None
+                )
+                raise SupervisorCallError(
+                    detail or "Supervisor request failed."
+                )
+            return reply.get("result")
+
+
+def hassio_addon_set_options(
+    address, port, token, addon, updates, timeout=CONTROL_TIMEOUT
+):
+    """Merge options into an add-on through HA's Supervisor API proxy."""
+    websocket = None
+    try:
+        websocket = SupervisorWebSocket(
+            _ws_connect(address, port, timeout), token
+        )
+        info = websocket.call("GET", f"/addons/{addon}/info")
+        options = info.get("options") if isinstance(info, dict) else None
+        if not isinstance(options, dict):
+            return False, (
+                "Supervisor did not return the add-on options; "
+                "refusing to overwrite them."
+            )
+        merged = dict(options)
+        merged.update(updates)
+        websocket.call(
+            "POST", f"/addons/{addon}/options", {"options": merged}
+        )
+        return True, f"Updated add-on options: {', '.join(sorted(updates))}."
+    except (
+        SupervisorCallError,
+        ConnectionError,
+        OSError,
+        TimeoutError,
+        ValueError,
+    ) as exc:
+        return False, f"Unable to set HA VIP add-on options: {exc}"
+    finally:
+        if websocket is not None:
+            websocket.close()
+
+
 def append_control_audit(entry):
     try:
         CONTROL_AUDIT.parent.mkdir(parents=True, exist_ok=True)
@@ -963,21 +1203,32 @@ def vip_control_context(config, controller_data):
     return context
 
 
+def ha_vip_address(config):
+    vips = config.get("vips")
+    if not isinstance(vips, dict):
+        return ""
+    spec = vips.get("ha")
+    if not isinstance(spec, dict):
+        return ""
+    address = spec.get("address")
+    return address if isinstance(address, str) and address else ""
+
+
 def vip_control_status(config, controller_data, observed_owner):
     if not controls_enabled(config):
         return None
 
     context = vip_control_context(config, controller_data)
-    address = ""
-    vips = config.get("vips")
-    if isinstance(vips, dict):
-        spec = vips.get("ha")
-        if isinstance(spec, dict) and isinstance(spec.get("address"), str):
-            address = spec["address"]
+    owner_address = None
+    if context["side"] in {"primary", "secondary"}:
+        endpoint = active_ha_endpoint(config, context["side"])
+        if endpoint is not None:
+            owner_address = endpoint[0]
 
     payload = {
         "enabled": False,
-        "address": address,
+        "address": ha_vip_address(config),
+        "owner_address": owner_address,
         "addon": vip_addon(config),
         "side": context["side"],
         "observed": observed_owner,
@@ -1003,7 +1254,7 @@ def vip_control_status(config, controller_data, observed_owner):
 
 
 def perform_vip_control(config, controller_data, source, user):
-    """Restart the VIP agent on the active Home Assistant side."""
+    """Set the VIP agent owner address for the active side and restart it."""
     context = vip_control_context(config, controller_data)
     if not context["active"]:
         return 409, {
@@ -1050,6 +1301,38 @@ def perform_vip_control(config, controller_data, source, user):
             "error": "The Home Assistant control token is unavailable.",
         }
 
+    vip_address = ha_vip_address(config)
+    if not vip_address:
+        return 500, {
+            "ok": False,
+            "error": "No HA VIP address is configured.",
+        }
+    vip_cidr = vip_address if "/" in vip_address else f"{vip_address}/32"
+
+    options_ok, options_detail = hassio_addon_set_options(
+        address,
+        port,
+        token,
+        addon,
+        {"address": vip_cidr, "owner_address": address},
+    )
+    if not options_ok:
+        append_control_audit({
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "source": source,
+            "user": user,
+            "service": "home_assistant",
+            "check": "vip",
+            "addon": addon,
+            "side": side,
+            "address": address,
+            "owner_address": address,
+            "action": "vip",
+            "result": "failure",
+            "detail": options_detail,
+        })
+        return 502, {"ok": False, "error": options_detail}
+
     ok, detail = ha_service_call(
         address, port, token, "hassio", "addon_restart", {"addon": addon}
     )
@@ -1062,6 +1345,7 @@ def perform_vip_control(config, controller_data, source, user):
         else:
             detail = f"{detail} {start_detail}".strip()
 
+    audit_detail = f"{options_detail} {detail}".strip()
     append_control_audit({
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "source": source,
@@ -1071,9 +1355,10 @@ def perform_vip_control(config, controller_data, source, user):
         "addon": addon,
         "side": side,
         "address": address,
+        "owner_address": address,
         "action": "vip",
         "result": "success" if ok else "failure",
-        "detail": detail,
+        "detail": audit_detail,
     })
 
     if not ok:
@@ -1084,8 +1369,10 @@ def perform_vip_control(config, controller_data, source, user):
         "result": "vip_requested",
         "side": side,
         "address": address,
+        "owner_address": address,
         "message": (
-            f"Requested HA VIP re-assert on {side} via {addon}."
+            f"Set {addon} owner_address to {address} and requested "
+            f"HA VIP {vip_cidr} re-assert on {side}."
         ),
     }
 
