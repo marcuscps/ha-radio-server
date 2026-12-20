@@ -1,5 +1,5 @@
 name: HA VIP Agent
-version: "1.0.0"
+version: "1.1.0"
 slug: vip_agent
 description: >-
   Asserts the Home Assistant virtual IP on this host at boot and re-checks it
@@ -14,9 +14,11 @@ privileges:
   - NET_ADMIN
 options:
   address: ""
+  owner_address: ""
   interface: ""
   check_interval: 60
 schema:
   address: str
+  owner_address: str
   interface: str?
   check_interval: int(0,3600)

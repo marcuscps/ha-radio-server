@@ -15,10 +15,15 @@ configured address is missing. It starts at boot before Home Assistant core.
 
 ## Safety rule
 
-Install and run this add-on only on the side that should own the VIP. If the
-standby ever runs it while the primary still owns the VIP, both hosts will
-answer for the same address. During a planned failover, stop or uninstall the
-agent on the old side before starting it on the new side.
+Home Assistant backups contain installed add-ons and their options. A backup
+of the primary restored on the standby therefore brings this add-on too, so it
+cannot rely on being installed on one side only.
+
+The add-on therefore only asserts the VIP when the host has the configured
+`owner_address`, which is the intended owner's own address, not the VIP. A
+primary backup restored on the standby starts the add-on, but the standby does
+not have the primary's address, so the add-on logs a refusal and does not add
+the VIP. Moving the VIP is always a manual step.
 
 ## Install
 
@@ -36,16 +41,30 @@ agent on the old side before starting it on the new side.
    updates**. The add-on appears under **Local add-ons** as **HA VIP Agent**
    (slug `local_vip_agent`).
 3. Install **HA VIP Agent**. Set `address` to the HA VIP in CIDR form
-   (for example `192.0.2.14/32`), leave `interface` empty to use the
-   default-route interface, and leave `check_interval` at 60 seconds. The
-   add-on refuses to start while `address` is empty.
+   (for example `192.0.2.14/32`), set `owner_address` to this host's own
+   address (for example `192.0.2.24` on the primary), leave `interface`
+   empty to use the default-route interface, and leave `check_interval` at
+   60 seconds. The add-on refuses to start while either address is empty.
 4. Start the add-on and check its log. It should print either
    `VIP 192.0.2.14/32 is present on <interface>` or
-   `Asserted 192.0.2.14/32 on <interface>`.
+   `Asserted 192.0.2.14/32 on <interface>`. On a host that does not have
+   `owner_address`, it prints
+   `Not asserting 192.0.2.14/32: owner address 192.0.2.24 is not configured on this host`
+   and leaves the network unchanged.
 
-After installation, the address is restored automatically after every reboot.
+After installation, the address is restored automatically after every reboot
+of the owning host.
+
+### Moving the VIP
+
+At the VIP-move step of a planned handover, on the new active host set
+`owner_address` to that host's own address (for example `192.0.2.34`) and
+restart the add-on. The old host must be fenced first. The add-on does not
+elect an owner, detect a failover or move the VIP by itself.
+
 When `ha.controls_enabled` is true and `ha.vip_addon` matches the add-on slug
 (`local_vip_agent` by default), the dashboard's **Re-assert HA VIP** button
 restarts this add-on on the active side when the VIP has disappeared without
 a reboot. It refuses to act if the VIP is observed on the other side or the
-active owner is unknown.
+active owner is unknown. It still obeys `owner_address`, so on a newly
+promoted host, update `owner_address` before using it.

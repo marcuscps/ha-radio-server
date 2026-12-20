@@ -23,7 +23,18 @@ class VipAgentAddonTests(unittest.TestCase):
     def test_addon_has_no_environment_specific_default_address(self):
         config = (ADDON / "config.yaml").read_text()
         self.assertIn('  address: ""\n', config)
+        self.assertIn('  owner_address: ""\n', config)
         self.assertIn("  interface: \"\"\n", config)
+
+    def test_addon_requires_the_host_owner_address(self):
+        script = (ADDON / "run.sh").read_text()
+        self.assertIn('OWNER_ADDRESS=$(jq -r \'.owner_address // ""\' "$OPTIONS")', script)
+        self.assertIn("host_has_owner_address", script)
+        self.assertIn("Not asserting $ADDRESS", script)
+        # The guard must run before the address is added.
+        guard = script.index("if ! host_has_owner_address; then")
+        add = script.index('ip addr add "$ADDRESS" dev "$iface"')
+        self.assertLess(guard, add)
 
     def test_addon_only_adds_the_configured_address(self):
         script = (ADDON / "run.sh").read_text()
