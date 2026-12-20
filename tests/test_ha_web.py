@@ -273,7 +273,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn("Re-assert unavailable:", script)
         self.assertIn(".owner-pill.control", styles)
         self.assertIn('action: "vip"', script)
-        self.assertIn("clicking the VIP pill opens", page)
+        self.assertIn("clicking the HA VIP pill opens", page)
 
     def test_tls_handshake_is_not_performed_in_the_accept_loop(self):
         source = MODULE.read_text()
@@ -1091,6 +1091,28 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(marker["problem"])
         self.assertIn("problem: expected on primary", marker["note"])
 
+    def test_npm_vip_marker_is_observed_locally_without_a_recorded_owner(self):
+        marker = web.vip_marker(
+            {"owner": "secondary", "mac": "aa:bb:cc:dd:ee:02"},
+            "192.0.2.11",
+            None,
+            "NPM VIP",
+        )
+
+        self.assertEqual(marker["owner"], "secondary")
+        self.assertEqual(marker["status"], "HEALTHY")
+        self.assertFalse(marker["problem"])
+        self.assertIn("NPM VIP 192.0.2.11", marker["note"])
+        self.assertIn("observed on secondary", marker["note"])
+        self.assertIn("observed locally via ARP", marker["note"])
+        self.assertNotIn("action", marker)
+
+        source = MODULE.read_text()
+        self.assertIn(
+            'results.get("vip:npm"), npm_address, None, "NPM VIP"',
+            source,
+        )
+
     def test_vip_marker_marks_unknown_or_missing_vip_as_a_problem(self):
         unmatched = web.vip_marker(
             {"owner": None, "mac": "aa:bb:cc:dd:ee:99"},
@@ -1105,7 +1127,7 @@ class DashboardTests(unittest.TestCase):
             self.assertTrue(marker["problem"])
             self.assertIn("HA VIP 192.0.2.14", marker["note"])
             self.assertIn("problem:", marker["note"])
-        self.assertIn("matches neither HA host", unmatched["note"])
+        self.assertIn("matches neither host", unmatched["note"])
         self.assertIn("missing or unreachable", missing["note"])
         self.assertIn("expected on primary", missing["note"])
 

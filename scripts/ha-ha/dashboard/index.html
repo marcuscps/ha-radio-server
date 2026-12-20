@@ -34,7 +34,7 @@
 <p id="control-message" class="control-message muted" role="status" aria-live="polite"></p>
 <small class="legend">Health: <span class="HEALTHY">healthy</span> · <span class="DEGRADED">degraded</span> · <span class="UNHEALTHY">unhealthy</span> · <span class="UNKNOWN">unknown</span> · <span class="STANDBY">standby (expected stopped)</span> · <span class="unmonitored">not probed</span>.</small>
 <small>Home Assistant pills show the Zigbee2MQTT and OpenThread Border Router app checks; any failed check degrades the HA row. When controls are enabled, an active-side pill is a button that asks for confirmation before starting or stopping that app.</small>
-<small>Rockers show recorded ownership only. They are not controls. The VIP pill sits beside the side the HA VIP is observed on; the RADIO pill sits beside the recorded radio owner. Hover a pill for details. If ownership is unknown or inconsistent, the pill drops under the rocker in a warning colour as a problem. When controls are enabled, clicking the VIP pill opens the guarded Re-assert HA VIP action.</small>
+<small>Rockers show recorded ownership only. They are not controls. The HA and NPM VIP pills sit beside the side whose host MAC answers for the VIP (checked locally by ARP); the RADIO pill sits beside the recorded radio owner. Hover a pill for details. If ownership is unknown or inconsistent, the pill drops under the rocker in a warning colour as a problem. When controls are enabled, clicking the HA VIP pill opens the guarded Re-assert HA VIP action; NPM VIP is observation-only for now.</small>
 </section>
 
 <section class="panel" aria-labelledby="infra-heading">

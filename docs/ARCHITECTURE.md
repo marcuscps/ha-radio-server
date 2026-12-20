@@ -351,7 +351,7 @@ The monitor does not perform failover, fencing, radio ownership changes or VM co
 
 ### Infrastructure verification
 
-Observed ownership is shown on the switchboard rows as read-only pills, while the Infrastructure verification panel keeps gateway, interface and the NPM VIP fact that does not yet have its own pill.
+Observed ownership is shown on the switchboard rows as read-only pills, while the Infrastructure verification panel keeps gateway and interface.
 
 **Ownership pills.** The Home Assistant row carries a `VIP` pill and the Host row carries a `RADIO` pill. Both are read-only indicators, not controls.
 
@@ -373,8 +373,8 @@ Observed ownership is shown on the switchboard rows as read-only pills, while th
 The dashboard resolves the VIP's MAC address and each side's MAC address, then reports which side shares the VIP's MAC. The lookup uses `ip neigh show` when available and falls back to `/proc/net/arp`. If the address is not yet in the neighbour cache, it is pinged once and resolved again.
 
 - HA VIP comes from `addresses.ha_vip`; its sides are `addresses.primary_ha` and `addresses.standby_ha`. It drives the `VIP` pill on the Home Assistant row.
-- NPM VIP comes from `endpoints.npm_vip`; its sides are `endpoints.primary_npm` and `endpoints.secondary_npm`. It remains an Infrastructure verification fact until the same pill treatment is extended to the NPM row.
-- The result shows the detected owner and MAC. An owner that disagrees with the controller's recorded owner for HA, or the component's recorded owner for NPM, is a problem (`UNHEALTHY`). An unmatched or unreachable MAC marks the pill as a problem (`UNKNOWN` with a warning colour).
+- NPM VIP comes from `endpoints.npm_vip`; its sides are `endpoints.primary_npm` and `endpoints.secondary_npm`. It is shown as an observation-only `VIP` pill on the Nginx Proxy Manager row and sits on whichever side's host MAC locally answers for the VIP; it is not compared with a recorded owner because that record does not prove where the VIP actually answers. The pill does not open the HA VIP re-assert dialog.
+- The result shows the detected owner and MAC. For the HA VIP an owner that disagrees with the controller's recorded owner is a problem (`UNHEALTHY`). An unmatched or unreachable MAC marks either pill as a problem (`UNKNOWN` with a warning colour).
 
 This is an inference, not proof of exclusivity. It assumes the VIP uses the owning host's normal interface MAC, which is true for a VIP assigned inside a guest or host. Proxy ARP, a shared virtual MAC, or an intermediate router that answers ARP would make the result ambiguous; the dashboard reports the observed MAC so that case is visible.
 

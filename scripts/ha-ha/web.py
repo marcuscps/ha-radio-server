@@ -204,8 +204,8 @@ def controller_side(controller_data):
     return owner if owner in {"primary", "secondary"} else None
 
 
-def vip_marker(result, address, expected_owner=None):
-    """Describe HA VIP ownership as a pill for the Home Assistant row."""
+def vip_marker(result, address, expected_owner=None, name="HA VIP"):
+    """Describe observed VIP ownership as a pill for a service row."""
     expected = (
         expected_owner
         if expected_owner in {"primary", "secondary"}
@@ -221,7 +221,7 @@ def vip_marker(result, address, expected_owner=None):
 
     if owner:
         mismatch = expected is not None and owner != expected
-        parts = [f"HA VIP {address}", f"observed on {owner}"]
+        parts = [f"{name} {address}", f"observed on {owner}"]
         if mac:
             parts[-1] += f" ({mac})"
         if mismatch:
@@ -234,26 +234,26 @@ def vip_marker(result, address, expected_owner=None):
             parts.append(
                 "matches recorded owner"
                 if expected
-                else "no recorded owner to compare"
+                else "observed locally via ARP"
             )
     else:
         status = "UNKNOWN"
         problem = True
         if result is None:
             parts = [
-                f"HA VIP {address}",
+                f"{name} {address}",
                 "not detected",
                 "problem: VIP is missing or unreachable",
             ]
         elif mac:
             parts = [
-                f"HA VIP {address}",
+                f"{name} {address}",
                 f"owner unknown ({mac})",
-                "problem: VIP MAC matches neither HA host",
+                "problem: VIP MAC matches neither host",
             ]
         else:
             parts = [
-                f"HA VIP {address}",
+                f"{name} {address}",
                 "owner unknown",
                 "problem: VIP was not observed",
             ]
@@ -2465,43 +2465,37 @@ def collect_status():
         f"Gateway ({config['gateway']})": health(gateway),
     }
 
-    if isinstance(vips, dict):
-        for name, spec in vips.items():
-            if not isinstance(spec, dict) or name == "ha":
-                continue
-            address = spec.get("address")
-            if not isinstance(address, str) or not address:
-                continue
-            label = spec.get("label") or f"{name.upper()} VIP"
-            expected = None
-            if name == "npm":
-                owner = components.get("nginx_proxy_manager", {}).get(
-                    "active_owner"
-                )
-                if isinstance(owner, str):
-                    expected = owner.lower()
-            infrastructure[f"{label} ownership ({address})"] = vip_fact(
-                results.get(f"vip:{name}"), expected
-            )
-
     rows = [
         build_host_row(
             services, results, controller_data, stopped_hosts
         ),
         *build_service_rows(services, results, components, control),
     ]
+    def vip_address(name):
+        spec = vips.get(name) if isinstance(vips, dict) else None
+        if not isinstance(spec, dict):
+            return ""
+        address = spec.get("address")
+        return address if isinstance(address, str) else ""
+
     controller_owner = controller_side(controller_data)
-    ha_spec = vips.get("ha") if isinstance(vips, dict) else None
-    ha_address = (
-        ha_spec.get("address") if isinstance(ha_spec, dict) else None
-    )
-    if not isinstance(ha_address, str):
-        ha_address = ""
+    ha_address = vip_address("ha")
+    npm_address = vip_address("npm")
     for row in rows:
         if row.get("id") == "host":
             row["radio"] = radio_marker(controller_owner)
         elif row.get("id") == "home_assistant" and ha_address:
-            row["vip"] = vip_marker(ha_vip, ha_address, controller_owner)
+            marker = vip_marker(
+                ha_vip, ha_address, controller_owner, "HA VIP"
+            )
+            marker["action"] = "ha_vip"
+            row["vip"] = marker
+        elif row.get("id") == "nginx_proxy_manager" and npm_address:
+            # The NPM side that answers for the VIP is observed directly by
+            # ARP; there is no reliable recorded VIP owner to compare with.
+            row["vip"] = vip_marker(
+                results.get("vip:npm"), npm_address, None, "NPM VIP"
+            )
 
     control_payload = control_status(control)
     vip_status = vip_control_status(config, controller_data, observed_owner)

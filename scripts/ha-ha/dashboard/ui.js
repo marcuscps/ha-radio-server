@@ -371,8 +371,8 @@ function ownerPill(marker, vipControl, refresh) {
   if (!marker.owner) suffix = " ?";
   else if (marker.problem) suffix = " !";
   const kind = String(marker.kind || marker.label || "owner").toLowerCase();
-  const isVip = kind === "vip";
-  const vipEnabled = isVip && Boolean(vipControl?.enabled);
+  const isHaVip = marker.action === "ha_vip";
+  const vipEnabled = isHaVip && Boolean(vipControl?.enabled);
   const classes = [
     "owner-pill",
     kind,
@@ -384,7 +384,7 @@ function ownerPill(marker, vipControl, refresh) {
   let label = note;
   if (vipEnabled) {
     label = `${note}. Click to re-assert the HA VIP.`;
-  } else if (isVip && vipControl && !vipControl.enabled) {
+  } else if (isHaVip && vipControl && !vipControl.enabled) {
     label = `${note}. Re-assert unavailable: ${
       vipControl.reason || "the action is not available."
     }`;
