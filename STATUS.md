@@ -193,7 +193,7 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [ ] Design safe failback with 300-second primary stability.
 - [ ] Deploy and verify the HA VIP agent add-on on the primary guest and confirm the VIP returns after an HA/HAOS reboot.
 - [x] Implement the owner-guarded VIP agent for the NPM hosts (`scripts/host-vip-agent/`): native init services (systemd, OpenRC, SysV) and a Docker sidecar for the OMV-hosted secondary NPM container.
-- [ ] Deploy the VIP agent on both NPM hosts: choose the host service or Docker sidecar according to the actual NPM network mode, configure the standby with the primary's `owner_address`, verify the NPM VIP returns after reboot, and confirm the existing NPM VIP setup first.
+- [ ] Deploy the VIP agent on both NPM hosts: use the host service on the primary NPM guest and the Docker sidecar on OMV for the `npm-secondary` macvlan container. A host-level systemd agent installed directly on OMV cannot see the macvlan container's NPM address and cannot assert the secondary VIP; remove that host service before deploying the sidecar. Configure the standby with the primary's `owner_address`, verify the NPM VIP returns after reboot, and confirm the existing NPM VIP setup first.
 - [ ] Test split-brain prevention and failure scenarios.
 
 ## 7. Explicitly not tested or authorised
