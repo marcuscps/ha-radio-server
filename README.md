@@ -68,7 +68,7 @@ The NPM VIP can be kept asserted across reboots with the same owner-address guar
     --address 192.0.2.11/32 --owner-address 192.0.2.21
   ```
 
-- **Docker sidecar** (NPM runs as a Docker container, such as the secondary NPM container on OpenMediaVault):
+- **Docker sidecar** (NPM runs as a Docker container, such as the secondary NPM container on OpenMediaVault). Run this on the **Docker host** (OMV), not inside the NPM container; the container itself needs no sudo, shell or systemd:
 
   ```sh
   sudo ./scripts/host-vip-agent/install-vip-agent-docker.sh \
@@ -76,7 +76,7 @@ The NPM VIP can be kept asserted across reboots with the same owner-address guar
     --address 192.0.2.11/32 --owner-address 192.0.2.21
   ```
 
-  The sidecar shares the NPM container's network namespace and has only `NET_ADMIN` and `NET_RAW`. Add it to NPM's Compose project using `scripts/host-vip-agent/docker-compose.example.yml` (`network_mode: "service:<npm-service>"`) so the sidecar is recreated whenever the NPM container is. The standalone Docker installer cannot attach a sidecar while the target container is stopped; for the intentionally stopped secondary NPM, add the sidecar to its Compose stack with the primary's `owner_address` while the primary owns the VIP.
+  The sidecar is a separate container that shares the NPM container's network namespace and has only `NET_ADMIN` and `NET_RAW`. Add it to NPM's Compose project using `scripts/host-vip-agent/docker-compose.example.yml` (`network_mode: "service:<npm-service>"`) so the sidecar is recreated whenever the NPM container is. The standalone Docker installer cannot attach a sidecar while the target container is stopped; for the intentionally stopped secondary NPM, add the sidecar to its Compose stack with the primary's `owner_address` while the primary owns the VIP.
 
 `owner-address` is the intended owner host's/container's own address, not the VIP. The agent adds the VIP only when it is missing, sends gratuitous ARP, and removes the VIP if `owner_address` is not present in its network namespace. Install it on both NPM hosts: configure the standby with the primary's address while the primary is intended owner, so it will not assert the VIP. Moving the VIP is manual: fence the old NPM host, reconfigure the new owner with its own address, and keep the old host fenced or reconfigure its owner address before it returns. Native requirements are `iproute2` and `iputils-arping`; the Docker image includes them. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for deployment details, including the macvlan versus bridge distinction and the Compose alternative.
 

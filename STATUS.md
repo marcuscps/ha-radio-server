@@ -85,7 +85,7 @@ The dashboard also reports observed infrastructure ownership:
 - Keepalived installed and enabled.
 - Keepalived inactive because no election configuration has been installed.
 - NFS export for the radio server configured.
-- The secondary Nginx Proxy Manager runs as the Docker container `npm-secondary` on OMV using a macvlan network named `local-network`. It therefore uses the Docker sidecar VIP agent, which shares the `npm-secondary` network namespace; a host-level agent on OMV would not put the VIP in that macvlan interface.
+- The secondary Nginx Proxy Manager runs as the Docker container `npm-secondary` on OMV using a macvlan network named `local-network`. It therefore uses the Docker sidecar VIP agent, which shares the `npm-secondary` network namespace; a host-level agent on OMV would not put the VIP in that macvlan interface. The installer runs on the OMV Docker host; the `npm-secondary` container needs no sudo, shell, systemd or image change.
 
 ### Raspberry Pi
 

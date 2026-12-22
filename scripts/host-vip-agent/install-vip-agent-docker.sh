@@ -2,8 +2,10 @@
 set -eu
 
 # Install the owner-guarded VIP agent as a Docker sidecar for an NPM container
-# that has no systemd (for example Nginx Proxy Manager running as a Docker
-# container on OpenMediaVault). Run this on the Docker host.
+# that has no systemd or sudo (for example Nginx Proxy Manager running as a
+# Docker container on OpenMediaVault). Run this on the Docker host (OMV), not
+# inside the NPM container. The NPM container itself is not modified and needs
+# no sudo, shell or systemd; only the Docker daemon on the host is used.
 #
 # The sidecar shares the NPM container's network namespace, so it adds the VIP
 # to the interface that NPM actually uses (for example a macvlan interface with

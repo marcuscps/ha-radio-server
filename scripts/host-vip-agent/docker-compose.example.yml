@@ -9,6 +9,9 @@
 # sidecar share NPM's network namespace; sharing a namespace is required when
 # NPM has its own LAN address on a macvlan/ipvlan network.
 #
+# Run these commands on the Docker host (OMV), not inside the NPM container.
+# The NPM container itself needs no sudo, shell or systemd.
+#
 # Build the image once with:
 #   docker build -t ha-vip-agent:local /path/to/ha-radio-server/scripts/host-vip-agent
 services:
