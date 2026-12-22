@@ -1,10 +1,16 @@
 import hashlib
 import json
+import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ADDON = ROOT / "addons/vip-agent"
+HOST_AGENT = ROOT / "scripts/host-vip-agent/vip-agent.sh"
+HOST_INSTALLER = ROOT / "scripts/host-vip-agent/install-vip-agent.sh"
+HOST_UNIT = ROOT / "systemd/host-vip-agent/ha-vip-agent.service"
 
 
 class VipAgentAddonTests(unittest.TestCase):
@@ -98,6 +104,173 @@ class VipAgentAddonTests(unittest.TestCase):
     def test_addon_script_is_executable(self):
         mode = (ADDON / "run.sh").stat().st_mode
         self.assertTrue(mode & 0o111)
+
+
+class HostVipAgentTests(unittest.TestCase):
+
+    def test_host_agent_files_exist_and_are_executable(self):
+        self.assertTrue(HOST_AGENT.is_file())
+        self.assertTrue(HOST_INSTALLER.is_file())
+        self.assertTrue(HOST_UNIT.is_file())
+        self.assertTrue(HOST_AGENT.stat().st_mode & 0o111)
+        self.assertTrue(HOST_INSTALLER.stat().st_mode & 0o111)
+
+    def test_host_unit_runs_the_agent_with_only_network_capabilities(self):
+        unit = HOST_UNIT.read_text()
+        self.assertIn("EnvironmentFile=/etc/ha-vip-agent/config.env", unit)
+        self.assertIn("ExecStart=/opt/ha-vip-agent/vip-agent.sh", unit)
+        self.assertIn("After=network-online.target", unit)
+        self.assertIn("Restart=on-failure", unit)
+        self.assertIn(
+            "CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW", unit
+        )
+        self.assertIn("AF_NETLINK", unit)
+        self.assertIn("AF_PACKET", unit)
+
+    def test_host_agent_reuses_the_owner_guard_and_gratuitous_arp(self):
+        script = HOST_AGENT.read_text()
+        installer = HOST_INSTALLER.read_text()
+        self.assertIn("OWNER_ADDRESS=${VIP_OWNER_ADDRESS:-}", script)
+        self.assertIn('ADDRESS=${VIP_ADDRESS:-}', script)
+        guard = script.index("if ! host_has_owner_address; then")
+        add = script.index('ip addr add "$ADDRESS" dev "$iface"')
+        self.assertLess(guard, add)
+        self.assertNotIn("ip addr replace", script)
+        self.assertNotIn("ip addr flush", script)
+        self.assertNotIn("keepalived", script)
+        self.assertIn("arping -c 3 -A -I", script)
+        self.assertIn("arping -c 3 -U -I", script)
+        self.assertIn("--owner-address", installer)
+        self.assertIn("/etc/ha-vip-agent/config.env", installer)
+        self.assertIn("systemctl enable ha-vip-agent.service", installer)
+        self.assertIn("iputils-arping", installer)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        self.log = self.dir / "calls.log"
+        self.vip_state = self.dir / "vip.present"
+        self.write_command(
+            "ip",
+            """#!/bin/sh
+printf 'ip %s\\n' "$*" >> "$FAKE_LOG"
+case "$*" in
+  "route show default") echo "default via 192.0.2.1 dev eth0" ;;
+  "-4 -o addr show")
+    echo "2: eth0    inet ${FAKE_OWNER:-192.0.2.21}/24 brd 192.0.2.255 scope global eth0"
+    if [ -f "$FAKE_VIP_PRESENT" ]; then
+      echo "2: eth0    inet 192.0.2.11/32 scope global eth0"
+    fi
+    ;;
+  "link show eth0") exit 0 ;;
+  "addr add 192.0.2.11/32 dev eth0") : > "$FAKE_VIP_PRESENT" ;;
+  "addr del 192.0.2.11/32 dev eth0") rm -f "$FAKE_VIP_PRESENT" ;;
+  *) echo "unexpected ip call: $*" >&2; exit 2 ;;
+esac
+""",
+        )
+        self.write_command(
+            "arping",
+            """#!/bin/sh
+printf 'arping %s\\n' "$*" >> "$FAKE_LOG"
+""",
+        )
+
+    def write_command(self, name, content):
+        path = self.bin / name
+        path.write_text(content)
+        path.chmod(0o755)
+
+    def run_agent(self, owner="192.0.2.21", interface="eth0", present=False,
+                  overrides=None):
+        if present:
+            self.vip_state.write_text("")
+        elif self.vip_state.exists():
+            self.vip_state.unlink()
+        if self.log.exists():
+            self.log.unlink()
+        env = os.environ.copy()
+        env["PATH"] = f"{self.bin}:{env['PATH']}"
+        env.update({
+            "VIP_ADDRESS": "192.0.2.11/32",
+            "VIP_OWNER_ADDRESS": owner,
+            "VIP_INTERFACE": interface,
+            "VIP_CHECK_INTERVAL": "0",
+            "FAKE_LOG": str(self.log),
+            "FAKE_VIP_PRESENT": str(self.vip_state),
+        })
+        if overrides:
+            env.update(overrides)
+        result = subprocess.run(
+            ["/bin/sh", str(HOST_AGENT)],
+            capture_output=True, text=True, env=env, timeout=10,
+        )
+        calls = (
+            self.log.read_text().splitlines()
+            if self.log.exists()
+            else []
+        )
+        return result, calls
+
+    def test_host_agent_adds_a_missing_vip_and_announces_it(self):
+        result, calls = self.run_agent(present=False)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ip addr add 192.0.2.11/32 dev eth0", calls)
+        self.assertIn("arping -c 3 -A -I eth0 192.0.2.11", calls)
+        self.assertTrue(self.vip_state.exists())
+        self.assertIn("Asserted 192.0.2.11/32 on eth0", result.stdout)
+
+    def test_host_agent_uses_the_default_route_interface(self):
+        result, calls = self.run_agent(interface="", present=False)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ip addr add 192.0.2.11/32 dev eth0", calls)
+
+    def test_host_agent_announces_an_existing_vip_without_readding_it(self):
+        result, calls = self.run_agent(present=True)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any("addr add" in call for call in calls))
+        self.assertIn("arping -c 3 -A -I eth0 192.0.2.11", calls)
+        self.assertIn("is present on eth0", result.stdout)
+
+    def test_host_agent_removes_vip_on_a_host_with_the_wrong_owner(self):
+        result, calls = self.run_agent(
+            owner="192.0.2.34", present=True,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ip addr del 192.0.2.11/32 dev eth0", calls)
+        self.assertFalse(any("addr add" in call for call in calls))
+        self.assertFalse(any(call.startswith("arping") for call in calls))
+        self.assertFalse(self.vip_state.exists())
+        self.assertIn("Not asserting 192.0.2.11/32", result.stdout)
+        self.assertIn("Removed 192.0.2.11/32 from eth0", result.stdout)
+
+    def test_host_agent_does_not_assert_vip_on_a_host_with_the_wrong_owner(self):
+        result, calls = self.run_agent(
+            owner="192.0.2.34", present=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any("addr add" in call for call in calls))
+        self.assertFalse(any(call.startswith("arping") for call in calls))
+        self.assertFalse(self.vip_state.exists())
+
+    def test_host_agent_rejects_missing_or_invalid_configuration(self):
+        result, _ = self.run_agent(owner="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("VIP_OWNER_ADDRESS", result.stderr)
+
+        result, _ = self.run_agent(
+            overrides={"VIP_ADDRESS": "192.0.2.11"},
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("prefix", result.stderr)
 
 
 if __name__ == "__main__":

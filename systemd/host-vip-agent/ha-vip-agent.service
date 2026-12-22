@@ -1,0 +1,25 @@
+[Unit]
+Description=HA Network Virtual IP Agent
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/ha-vip-agent/config.env
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/ha-vip-agent/config.env
+ExecStart=/opt/ha-vip-agent/vip-agent.sh
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=10
+
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK AF_PACKET
+
+[Install]
+WantedBy=multi-user.target
