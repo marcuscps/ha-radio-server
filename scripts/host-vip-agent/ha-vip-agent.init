@@ -1,0 +1,117 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          ha-vip-agent
+# Required-Start:    $network $remote_fs
+# Required-Stop:     $network $remote_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Owner-guarded virtual IP agent
+# Description:       Keeps the configured virtual IP asserted on the host
+#                    that has the configured owner address.
+### END INIT INFO
+
+NAME=ha-vip-agent
+DAEMON=/opt/ha-vip-agent/vip-agent.sh
+CONFIG=/etc/ha-vip-agent/config.env
+PIDFILE=/run/ha-vip-agent.pid
+LOGFILE=/var/log/ha-vip-agent.log
+
+load_config() {
+    VIP_ADDRESS=
+    VIP_OWNER_ADDRESS=
+    VIP_INTERFACE=
+    VIP_CHECK_INTERVAL=
+    if [ -r "$CONFIG" ]; then
+        while IFS='=' read -r key value; do
+            case "$key" in
+                VIP_ADDRESS) VIP_ADDRESS=$value ;;
+                VIP_OWNER_ADDRESS) VIP_OWNER_ADDRESS=$value ;;
+                VIP_INTERFACE) VIP_INTERFACE=$value ;;
+                VIP_CHECK_INTERVAL) VIP_CHECK_INTERVAL=$value ;;
+            esac
+        done < "$CONFIG"
+    fi
+    export VIP_ADDRESS VIP_OWNER_ADDRESS VIP_INTERFACE VIP_CHECK_INTERVAL
+}
+
+read_pid() {
+    [ -f "$PIDFILE" ] || return 1
+    pid=$(cat "$PIDFILE" 2>/dev/null) || return 1
+    case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+    printf '%s\n' "$pid"
+}
+
+is_running() {
+    pid=$(read_pid) || return 1
+    kill -0 "$pid" 2>/dev/null
+}
+
+start_agent() {
+    if is_running; then
+        echo "$NAME is already running"
+        return 0
+    fi
+    [ -x "$DAEMON" ] || { echo "$DAEMON is missing" >&2; return 1; }
+    [ -r "$CONFIG" ] || { echo "$CONFIG is missing" >&2; return 1; }
+    load_config
+    rm -f "$PIDFILE"
+    : >> "$LOGFILE" 2>/dev/null || LOGFILE=/dev/null
+    "$DAEMON" >> "$LOGFILE" 2>&1 < /dev/null &
+    echo "$!" > "$PIDFILE"
+    sleep 1
+    if is_running; then
+        echo "Started $NAME"
+        return 0
+    fi
+    echo "Failed to start $NAME; see $LOGFILE" >&2
+    return 1
+}
+
+stop_agent() {
+    if ! is_running; then
+        rm -f "$PIDFILE"
+        echo "$NAME is not running"
+        return 0
+    fi
+    pid=$(read_pid)
+    kill "$pid" 2>/dev/null || true
+    count=0
+    while kill -0 "$pid" 2>/dev/null && [ "$count" -lt 5 ]; do
+        sleep 1
+        count=$((count + 1))
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        kill -9 "$pid" 2>/dev/null || true
+    fi
+    rm -f "$PIDFILE"
+    echo "Stopped $NAME (the VIP is left in place)"
+}
+
+status_agent() {
+    if is_running; then
+        echo "$NAME is running (PID $(read_pid))"
+        return 0
+    fi
+    echo "$NAME is not running"
+    return 3
+}
+
+case "${1:-}" in
+    start)
+        start_agent
+        ;;
+    stop)
+        stop_agent
+        ;;
+    restart|force-reload)
+        stop_agent
+        start_agent
+        ;;
+    status)
+        status_agent
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}" >&2
+        exit 2
+        ;;
+esac

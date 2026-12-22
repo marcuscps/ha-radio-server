@@ -11,6 +11,8 @@ ADDON = ROOT / "addons/vip-agent"
 HOST_AGENT = ROOT / "scripts/host-vip-agent/vip-agent.sh"
 HOST_INSTALLER = ROOT / "scripts/host-vip-agent/install-vip-agent.sh"
 HOST_UNIT = ROOT / "systemd/host-vip-agent/ha-vip-agent.service"
+HOST_SYSV = ROOT / "scripts/host-vip-agent/ha-vip-agent.init"
+HOST_OPENRC = ROOT / "scripts/host-vip-agent/ha-vip-agent.openrc"
 
 
 class VipAgentAddonTests(unittest.TestCase):
@@ -112,8 +114,45 @@ class HostVipAgentTests(unittest.TestCase):
         self.assertTrue(HOST_AGENT.is_file())
         self.assertTrue(HOST_INSTALLER.is_file())
         self.assertTrue(HOST_UNIT.is_file())
+        self.assertTrue(HOST_SYSV.is_file())
+        self.assertTrue(HOST_OPENRC.is_file())
         self.assertTrue(HOST_AGENT.stat().st_mode & 0o111)
         self.assertTrue(HOST_INSTALLER.stat().st_mode & 0o111)
+        self.assertTrue(HOST_SYSV.stat().st_mode & 0o111)
+        self.assertTrue(HOST_OPENRC.stat().st_mode & 0o111)
+
+    def test_host_installer_supports_non_systemd_init(self):
+        installer = HOST_INSTALLER.read_text()
+        self.assertIn("auto|systemd|openrc|sysv", installer)
+        self.assertIn("rc-service", installer)
+        self.assertIn("rc-update", installer)
+        self.assertIn("update-rc.d", installer)
+        self.assertIn("chkconfig", installer)
+        self.assertIn("/etc/init.d/ha-vip-agent", installer)
+        self.assertIn("ha-vip-agent.openrc", installer)
+        self.assertIn("ha-vip-agent.init", installer)
+
+    def test_sysv_init_script_starts_agent_and_leaves_vip_on_stop(self):
+        script = HOST_SYSV.read_text()
+        self.assertIn("### BEGIN INIT INFO", script)
+        self.assertIn("/opt/ha-vip-agent/vip-agent.sh", script)
+        self.assertIn("/etc/ha-vip-agent/config.env", script)
+        self.assertIn('while IFS=\'=\' read -r key value', script)
+        self.assertNotIn('. "$CONFIG"', script)
+        self.assertIn("start_agent", script)
+        self.assertIn("stop_agent", script)
+        self.assertIn("the VIP is left in place", script)
+        self.assertIn("return 3", script)
+
+    def test_openrc_script_runs_agent_in_the_background(self):
+        script = HOST_OPENRC.read_text()
+        self.assertIn("/opt/ha-vip-agent/vip-agent.sh", script)
+        self.assertIn("command_background", script)
+        self.assertIn("pidfile", script)
+        self.assertIn("depend()", script)
+        self.assertIn("start_pre()", script)
+        self.assertIn("/etc/ha-vip-agent/config.env", script)
+        self.assertNotIn('. /etc/ha-vip-agent/config.env', script)
 
     def test_host_unit_runs_the_agent_with_only_network_capabilities(self):
         unit = HOST_UNIT.read_text()

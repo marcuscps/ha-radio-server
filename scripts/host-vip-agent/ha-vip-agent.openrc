@@ -1,0 +1,33 @@
+#!/sbin/openrc-run
+
+name="ha-vip-agent"
+description="Owner-guarded virtual IP agent"
+
+command="/opt/ha-vip-agent/vip-agent.sh"
+command_background="true"
+pidfile="/run/ha-vip-agent.pid"
+output_log="/var/log/ha-vip-agent.log"
+error_log="/var/log/ha-vip-agent.log"
+
+depend() {
+    need net
+    after firewall
+}
+
+start_pre() {
+    VIP_ADDRESS=
+    VIP_OWNER_ADDRESS=
+    VIP_INTERFACE=
+    VIP_CHECK_INTERVAL=
+    if [ -r /etc/ha-vip-agent/config.env ]; then
+        while IFS='=' read -r key value; do
+            case "$key" in
+                VIP_ADDRESS) VIP_ADDRESS=$value ;;
+                VIP_OWNER_ADDRESS) VIP_OWNER_ADDRESS=$value ;;
+                VIP_INTERFACE) VIP_INTERFACE=$value ;;
+                VIP_CHECK_INTERVAL) VIP_CHECK_INTERVAL=$value ;;
+            esac
+        done < /etc/ha-vip-agent/config.env
+    fi
+    export VIP_ADDRESS VIP_OWNER_ADDRESS VIP_INTERFACE VIP_CHECK_INTERVAL
+}
