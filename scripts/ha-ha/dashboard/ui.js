@@ -552,17 +552,9 @@ export function renderStatus(data, refresh) {
     ownershipInfo.recorded_updated_at || controller.updated_at,
   );
   const ownershipChecked = formatTimestamp(ownershipInfo.radio_checked_at);
-  const effectiveOwner = ownershipInfo.effective_owner;
-  const ownerSource = ownershipInfo.source;
 
   factList(ownership, {
     "Controller state": controller.state,
-    "Active owner": {
-      text: effectiveOwner
-        ? `${effectiveOwner} (${ownerSource === "recorded" ? "recorded" : "observed"})`
-        : "UNKNOWN",
-      status: effectiveOwner ? "HEALTHY" : "UNKNOWN",
-    },
     "Last state update": {
       text: controllerUpdated || "never recorded",
       status: "UNKNOWN",

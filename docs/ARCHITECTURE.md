@@ -290,6 +290,27 @@ When `ha.controls_enabled` is true, clicking the `VIP` pill on the Home Assistan
 
 The action is offered only when a recorded active owner exists, or when the controller has no owner and a fresh, consistent radio owner or observed HA VIP owner identifies the active side; it is refused when the HA VIP is observed on the other side or the active side is unknown. It only configures and restarts the agent on the active side and never switches hosts, failover, radio ownership or moves the VIP to another host on its own. The add-on's `owner_address` host check still applies. The call is recorded in the control audit log with action `vip`.
 
+#### NPM VIP assertion (host agent)
+
+Nginx Proxy Manager is not a Home Assistant add-on, so it cannot use `addons/vip-agent`. The same owner-guarded assertion is available as a native systemd service for the NPM host:
+
+- Agent: `scripts/host-vip-agent/vip-agent.sh`, installed to `/opt/ha-vip-agent/vip-agent.sh`.
+- Unit: `systemd/host-vip-agent/ha-vip-agent.service`.
+- Configuration: `/etc/ha-vip-agent/config.env`.
+- Installer: `sudo ./scripts/host-vip-agent/install-vip-agent.sh --address 192.0.2.11/32 --owner-address 192.0.2.21` on the host that should own the NPM VIP (add `--interface` to override the default-route interface, and `--force` to replace an existing configuration).
+- Requirements on that host: systemd, `ip` (`iproute2`) and `arping` (`iputils-arping`).
+
+Install it where the NPM interface actually lives. For an NPM VM or LXC, run the installer inside that guest/container and make sure it has `CAP_NET_ADMIN` and `CAP_NET_RAW`. If NPM runs as a Docker container in its own network namespace, either run an equivalent sidecar with `network_mode: host` and those capabilities or assert the VIP on the host interface that publishes NPM's ports; a bridged container's namespace cannot be reached by a host-only address. NPM itself needs no configuration change because it already listens on its published ports; it only needs the VIP/32 address and ARP announcement to be present in the namespace carrying LAN traffic.
+
+The host agent has the same safety rules as the HA add-on:
+
+- `owner_address` is the host's own address, never the VIP. The agent asserts the VIP only while that address is configured on the host.
+- If the host does not have `owner_address`, it refuses to add the VIP and removes it from any interface where it is already present. Cloning or promoting the wrong host therefore cannot keep the VIP.
+- It runs `ip addr add` only when the address is absent, never `ip addr replace` or `ip addr flush`, and checks every 60 seconds by default.
+- After adding the VIP, or on startup when it is already present on the rightful host, it sends gratuitous ARP with `arping -c 3 -A -I <interface> <vip>` (falling back to `-U`).
+- Stopping the agent alone does not remove the VIP. Moving the VIP remains manual: fence the old NPM host, then install or restart the agent on the target with `owner_address` set to the target host's address.
+- The dashboard continues to observe NPM VIP ownership through local ARP only and offers no re-assert control for NPM.
+
 The `services` list is required and must be non-empty. There is no built-in fallback: a configuration without services is rejected rather than silently monitoring less than intended.
 
 Inadyn runs as an LXC on Proxmox and as a Docker container on the NAS. Both instances maintain the same `ha.bonitoes.xyz` record and do not listen on a port. The Pi therefore queries the host probe agents for instance state: the Proxmox LXC and the NAS Docker container. A separate single-sided service checks the shared DNS record. The agent check proves the instance state; the DNS check proves the observable result. Neither check alone proves the other.
@@ -390,15 +411,14 @@ The dashboard reports the recorded owner and firewall owner IPs through the `RAD
 
 **Panel order and controller status.** The Service ownership and health switchboard is the first panel, because service health and ownership are the primary operational view. Infrastructure verification and Recent controller events follow.
 
-A compact **Controller status** panel sits at the bottom for provenance and diagnostics rather than day-to-day monitoring. It separates recorded from observed ownership:
+A compact **Controller status** panel sits at the bottom for diagnostics rather than day-to-day monitoring:
 
 - `Controller state` is the controller's validated state.
-- `Active owner` is labelled `recorded` when the controller has an active recorded owner. When the controller has no owner (`NOT INITIALISED` or `UNKNOWN`), the owner is inferred from the HA VIP and radio status and labelled `observed`, but only when the radio collector is fresh, consistent and records the same side. Otherwise it stays `UNKNOWN`.
 - `Last state update` is the controller's `updated_at`, or `never recorded`.
 - `Last ownership check` is the radio collector's `checked_at`, or `not available`.
 - `Monitor service` is the monitor's current state.
 
-The panel explains the provenance so an observed owner is never presented as a controller decision. It does not initialise or mutate controller state.
+Observed ownership is not repeated in this panel: the `VIP` and `RADIO` pills already show it against the relevant rows. Internally the controller's recorded owner remains authoritative for control decisions when set; when the controller has no owner (`NOT INITIALISED` or `UNKNOWN`), the control gate may infer the active owner from the HA VIP and radio status only when the radio collector is fresh, consistent and records the same side. The panel does not initialise or mutate controller state.
 
 `install.sh` creates `/var/lib/ha-resilience` owned by `ha-monitor` so the monitor can keep writing controller state, while the root collector writes the status file alongside it.
 

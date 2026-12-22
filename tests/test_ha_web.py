@@ -280,6 +280,9 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('id="controller-status"', page)
         self.assertIn('getElementById("controller-status")', script)
         self.assertIn("Controller status", page)
+        self.assertNotIn("Active owner", script)
+        self.assertNotIn("effective_owner", script)
+        self.assertNotIn("Active owner", page)
         order = [
             page.index('aria-labelledby="services-heading"'),
             page.index('aria-labelledby="infra-heading"'),

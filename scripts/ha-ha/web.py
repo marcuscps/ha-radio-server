@@ -359,7 +359,7 @@ def ownership_owner(controller_data, observed_owner, radio_state):
 
 
 def ownership_summary(controller_data, observed_owner, radio_state):
-    """Describe recorded and observed ownership for the top panel."""
+    """Describe recorded and observed ownership for status and diagnostics."""
     recorded = controller_data.get("owner")
     if recorded not in {"primary", "secondary"}:
         recorded = None

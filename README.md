@@ -27,6 +27,7 @@ See [STATUS.md](STATUS.md) for the verified state and outstanding work.
 | `scripts/ha-ha/dashboard/` | Static dashboard assets (HTML, CSS, ES modules) |
 | `scripts/radio-server/` | Radio ownership and recovery scripts |
 | `scripts/agent/` | Read-only host probe agent for Proxmox and the NAS |
+| `scripts/host-vip-agent/` | Owner-guarded native systemd VIP agent for the NPM hosts |
 | `scripts/config/` | Configuration generator |
 | `install.sh` | Build from `DEFS.json` and install on the radio server |
 | `repository.yaml` | Home Assistant add-on repository metadata for `addons/vip-agent` |
@@ -37,6 +38,7 @@ See [STATUS.md](STATUS.md) for the verified state and outstanding work.
 | `config/DEFS.json` | Local definitions; excluded from Git |
 | `config/generated/` | Generated output; excluded from Git |
 | `systemd/agent/` | Host probe agent systemd unit |
+| `systemd/host-vip-agent/` | Native host VIP agent systemd unit |
 | `systemd/radio-server/` | Systemd unit and drop-in files |
 | `docs/` | Architecture and operational documentation |
 | `docs/archive/` | Historical script versions |
@@ -56,6 +58,15 @@ On the radio server, `sudo ./install.sh` builds from `config/DEFS.json` and inst
 The generated HA monitor configuration contains a `services` list. A service may define a `primary` side, a `secondary` side, or only one of them, each with a probe of type `http`, `tcp`, `dns` or `agent`. A side that is normally stopped can set `"expected_state": "stopped"`; a failed probe is then reported as `STANDBY` rather than `UNHEALTHY`. Hosts that are normally stopped are listed in `expected_stopped_hosts`. The repository template defines Nginx Proxy Manager, Home Assistant, Inadyn instance checks through the host probe agents, and a separate shared Inadyn DDNS record check. The standby host and secondary service sides are marked as expected stopped; edit the generated configuration if your environment exposes different endpoints or when a standby is promoted. A missing or empty `services` list is a configuration error: the monitor and dashboard do not fall back to a built-in service set.
 
 The `agent` probe queries a read-only agent on Proxmox or the NAS. Install it on those hosts with `scripts/agent/install-agent.sh --config FILE`, using `config/agent/proxmox.example.json` or `config/agent/nas.example.json` as a starting point. Restrict the agent port to the Pi's address with the host firewall. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the agent's target types and security model.
+
+The NPM VIP can be kept asserted across reboots by a native host-level systemd agent with the same owner-address guard as the HA VIP add-on. On the active NPM host, run:
+
+```sh
+sudo ./scripts/host-vip-agent/install-vip-agent.sh \
+  --address 192.0.2.11/32 --owner-address 192.0.2.21
+```
+
+`owner-address` must be that host's own address, not the VIP. The agent adds the VIP only when it is missing, sends gratuitous ARP, and removes the VIP if the configured owner address is not present on the host. Moving the VIP is manual: fence the old NPM host, then reinstall or restart on the new owner with its own address. The host needs `systemd`, `iproute2` and `iputils-arping`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for placement details, including Docker networking.
 
 The dashboard is read-only by default. Setting `ha.controls_enabled` to `true` turns the Zigbee2MQTT and OTBR pills on the active HA side into confirmed start/stop controls. The control token must belong to a Home Assistant admin user, and every action is audited. This does not enable host switching, failover, or radio ownership changes.
 

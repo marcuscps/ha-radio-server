@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 20 December 2026
+Last updated: 22 December 2026
 
 This document distinguishes observed facts from planned work. It is not evidence that untested failover behaviour works.
 
@@ -56,7 +56,7 @@ The standby HAOS host and the NPM, Home Assistant and Inadyn secondary sides are
 
 The dashboard also reports observed infrastructure ownership:
 
-- The Service ownership and health switchboard is the first panel. A compact Controller status panel at the bottom shows the controller's state, the effective owner and whether it is `recorded` or `observed`, the last controller update, the last radio check and the monitor service. When the controller has no owner, the effective owner is inferred from the HA VIP and radio status only when both agree.
+- The Service ownership and health switchboard is the first panel, with VIP and RADIO pills showing observed ownership on the relevant rows. A compact Controller status panel at the bottom shows the controller's state, the last controller update, the last radio check and the monitor service. For control decisions, the controller's recorded owner remains authoritative when set; otherwise the active owner is inferred from the HA VIP and radio status only when both agree.
 - Home Assistant shows Zigbee2MQTT and OTBR app checks as pills on the HA row. A running HA with either app stopped is `DEGRADED`, not `HEALTHY`, and the Host summary inherits that state. When a row is degraded, unhealthy or unknown, its health-line tooltip names the failing check (for example `Home Assistant=DEGRADED (OTBR=UNHEALTHY)` on the Host row).
 - When `ha.controls_enabled` is `true`, the pills on the active HA side become start/stop buttons. A dialog shows the current state and one action button: Stop while running, Start while stopped. Stopping an app requires typing its name. Actions are limited to the active side, require a fresh radio owner that agrees with the HA VIP owner, and are written to `/var/lib/ha-resilience/control-audit.jsonl`. Host switching, failover and radio ownership changes remain unavailable.
 - When `ha.auth_enabled` is `true`, the dashboard requires a local sign-in before any page or API request. One operator record is stored as a salted PBKDF2 hash in `/etc/ha-ha/auth.json`; sessions are in-process, the cookie is `HttpOnly`/`SameSite=Strict`, and controls require a per-session CSRF token. Sign-in fails closed if the credential file is missing, and `/api/status` stops exposing the per-process control token.
@@ -191,7 +191,8 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [ ] Design safe standby promotion and radio ownership transfer.
 - [ ] Design safe failback with 300-second primary stability.
 - [ ] Deploy and verify the HA VIP agent add-on on the primary guest and confirm the VIP returns after an HA/HAOS reboot.
-- [ ] Determine how the NPM VIP is managed on the NPM host and whether it also needs a boot-time assertion.
+- [x] Implement the native host-level owner-guarded VIP agent for the NPM hosts (`scripts/host-vip-agent/`).
+- [ ] Deploy the host VIP agent on the active NPM host and verify the NPM VIP returns after reboot; confirm the existing NPM VIP setup first.
 - [ ] Test split-brain prevention and failure scenarios.
 
 ## 7. Explicitly not tested or authorised
