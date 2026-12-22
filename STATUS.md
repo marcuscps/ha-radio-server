@@ -193,7 +193,8 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [ ] Design safe failback with 300-second primary stability.
 - [ ] Deploy and verify the HA VIP agent add-on on the primary guest and confirm the VIP returns after an HA/HAOS reboot.
 - [x] Implement the owner-guarded VIP agent for the NPM hosts (`scripts/host-vip-agent/`): native init services (systemd, OpenRC, SysV) and a Docker sidecar for the OMV-hosted secondary NPM container.
-- [ ] Deploy the VIP agent on both NPM hosts: use the host service on the primary NPM guest and the Docker sidecar on OMV for the `npm-secondary` macvlan container. A host-level systemd agent installed directly on OMV cannot see the macvlan container's NPM address and cannot assert the secondary VIP; remove that host service before deploying the sidecar. Configure the standby with the primary's `owner_address`, verify the NPM VIP returns after reboot, and confirm the existing NPM VIP setup first.
+- [x] Deploy the owner-guarded Docker sidecar `npm-vip-agent` on OMV in the `npm-secondary` Compose stack with `VIP_OWNER_ADDRESS=10.0.10.21`. Verified it shares the macvlan namespace (`eth0` has `10.0.10.31`) and refuses to assert the VIP while the primary owns it. The NPM container's unguarded `post_start` VIP hook was removed; the host-level systemd agent is not used on OMV.
+- [ ] Verify the primary NPM host still owns `10.0.10.11` and NPM is reachable after removing the secondary `post_start` hook. Deploy owner-guarded VIP persistence on the primary NPM host (native host agent if VM/LXC, Docker sidecar if containerized) with `owner_address` set to the primary's own address. Reboot-test both NPM hosts, then test the manual standby promotion after fencing the primary.
 - [ ] Test split-brain prevention and failure scenarios.
 
 ## 7. Explicitly not tested or authorised
