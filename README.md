@@ -66,7 +66,7 @@ sudo ./scripts/host-vip-agent/install-vip-agent.sh \
   --address 192.0.2.11/32 --owner-address 192.0.2.21
 ```
 
-`owner-address` must be that host's own address, not the VIP. The agent adds the VIP only when it is missing, sends gratuitous ARP, and removes the VIP if the configured owner address is not present on the host. Moving the VIP is manual: fence the old NPM host, then reinstall or restart on the new owner with its own address. The host needs `systemd`, `iproute2` and `iputils-arping`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for placement details, including Docker networking.
+`owner-address` is the intended owner host's own address, not the VIP. The agent adds the VIP only when it is missing, sends gratuitous ARP, and removes the VIP if the configured owner address is not present on the host. Install it on both NPM hosts: configure the standby with the primary's address while the primary is intended owner, so it will not assert the VIP. Moving the VIP is manual: fence the old NPM host, reinstall/restart on the new owner with its own address, and keep the old host fenced or reconfigure its owner address before it returns. The host needs `systemd`, `iproute2` and `iputils-arping`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for placement and dual-host details, including Docker networking.
 
 The dashboard is read-only by default. Setting `ha.controls_enabled` to `true` turns the Zigbee2MQTT and OTBR pills on the active HA side into confirmed start/stop controls. The control token must belong to a Home Assistant admin user, and every action is audited. This does not enable host switching, failover, or radio ownership changes.
 

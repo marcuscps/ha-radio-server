@@ -302,9 +302,16 @@ Nginx Proxy Manager is not a Home Assistant add-on, so it cannot use `addons/vip
 
 Install it where the NPM interface actually lives. For an NPM VM or LXC, run the installer inside that guest/container and make sure it has `CAP_NET_ADMIN` and `CAP_NET_RAW`. If NPM runs as a Docker container in its own network namespace, either run an equivalent sidecar with `network_mode: host` and those capabilities or assert the VIP on the host interface that publishes NPM's ports; a bridged container's namespace cannot be reached by a host-only address. NPM itself needs no configuration change because it already listens on its published ports; it only needs the VIP/32 address and ARP announcement to be present in the namespace carrying LAN traffic.
 
+Install the agent on **both** NPM hosts so the standby is provisioned before a move:
+
+- Active primary NPM: `--address 192.0.2.11/32 --owner-address 192.0.2.21`.
+- Standby secondary NPM while the primary is intended owner: the same command with `--owner-address 192.0.2.21`, **not** the secondary's own address. The secondary does not have `192.0.2.21`, so it logs `Not asserting ...` and removes any stray VIP if present.
+- Do not configure the standby with its own address while the primary is active: both hosts would satisfy the owner check and assert the same VIP.
+- To move the VIP after fencing the primary, run the installer on the secondary with `--owner-address 192.0.2.31 --force`. Before the old primary is returned to service, keep it fenced or update its `owner_address` to the new owner so it cannot re-assert the VIP on boot.
+
 The host agent has the same safety rules as the HA add-on:
 
-- `owner_address` is the host's own address, never the VIP. The agent asserts the VIP only while that address is configured on the host.
+- `owner_address` is the intended owner host's own address, never the VIP. The agent asserts the VIP only while that address is configured on the host. On a standby provisioned with the primary's address, the check intentionally fails.
 - If the host does not have `owner_address`, it refuses to add the VIP and removes it from any interface where it is already present. Cloning or promoting the wrong host therefore cannot keep the VIP.
 - It runs `ip addr add` only when the address is absent, never `ip addr replace` or `ip addr flush`, and checks every 60 seconds by default.
 - After adding the VIP, or on startup when it is already present on the rightful host, it sends gratuitous ARP with `arping -c 3 -A -I <interface> <vip>` (falling back to `-U`).

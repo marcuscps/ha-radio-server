@@ -25,6 +25,11 @@ Examples:
   sudo ./scripts/host-vip-agent/install-vip-agent.sh \
     --address 192.0.2.11/32 --owner-address 192.0.2.21
 
+  # Standby NPM host while the primary is intended to own the VIP: use the
+  # PRIMARY's address, not the standby's. It will not assert the VIP there.
+  sudo ./scripts/host-vip-agent/install-vip-agent.sh \
+    --address 192.0.2.11/32 --owner-address 192.0.2.21
+
   # After fencing the primary NPM host, move the VIP to the secondary NPM
   # host (whose own address is 192.0.2.31)
   sudo ./scripts/host-vip-agent/install-vip-agent.sh \
@@ -33,7 +38,12 @@ Examples:
 Installs /opt/ha-vip-agent/vip-agent.sh, /etc/ha-vip-agent/config.env and
 ha-vip-agent.service. The agent only asserts the VIP when owner_address is
 configured on this host, removes the VIP when it is not, and sends gratuitous
-ARP after adding the address. Interface defaults to the default-route device.
+ARP after adding the address. owner_address is the intended owner host's own
+address, never the VIP. Interface defaults to the default-route device.
+
+Do not configure the standby with its own address while the primary is active:
+both hosts would assert the VIP. Keep the old host fenced, or change its
+owner_address to the new owner, before booting it again.
 USAGE
 }
 
@@ -101,7 +111,7 @@ case "$ADDRESS" in
 esac
 case "$OWNER_ADDRESS" in
     ''|*[!0-9.]*|*.*.*.*.*)
-        echo "--owner-address must be a bare IPv4 address of this host" >&2
+        echo "--owner-address must be the intended owner host's bare IPv4 address" >&2
         exit 1
         ;;
 esac

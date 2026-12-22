@@ -9,9 +9,11 @@ set -eu
 # agent alone must not cause an outage.
 #
 # Moving the VIP remains manual. Fence the old host, set owner_address to the
-# new host's own address, then restart this service. A host whose own address
-# does not match owner_address never asserts the VIP and removes it if it is
-# somehow present.
+# new host's own address, then restart this service. owner_address is the
+# intended owner host's own address, not the VIP. A host that does not have
+# owner_address never asserts the VIP and removes it if it is somehow present.
+# Install the standby while the primary should own the VIP with owner_address
+# still set to the primary's address, so the standby cannot assert the VIP.
 
 ADDRESS=${VIP_ADDRESS:-}
 OWNER_ADDRESS=${VIP_OWNER_ADDRESS:-}
@@ -38,7 +40,7 @@ case "$ADDRESS" in
 esac
 case "$OWNER_ADDRESS" in
     ''|*[!0-9.]*|*.*.*.*.*)
-        echo "ERROR: VIP_OWNER_ADDRESS must be a bare IPv4 address of this host, for example 192.0.2.21" >&2
+        echo "ERROR: VIP_OWNER_ADDRESS must be the intended owner host's bare IPv4 address, for example 192.0.2.21" >&2
         exit 1
         ;;
 esac

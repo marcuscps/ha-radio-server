@@ -192,7 +192,7 @@ The `.gitignore` file excludes runtime state, lock files, credentials, generated
 - [ ] Design safe failback with 300-second primary stability.
 - [ ] Deploy and verify the HA VIP agent add-on on the primary guest and confirm the VIP returns after an HA/HAOS reboot.
 - [x] Implement the native host-level owner-guarded VIP agent for the NPM hosts (`scripts/host-vip-agent/`).
-- [ ] Deploy the host VIP agent on the active NPM host and verify the NPM VIP returns after reboot; confirm the existing NPM VIP setup first.
+- [ ] Deploy the host VIP agent on both NPM hosts (standby configured with the primary's `owner_address`), verify the NPM VIP returns after reboot, and confirm the existing NPM VIP setup first.
 - [ ] Test split-brain prevention and failure scenarios.
 
 ## 7. Explicitly not tested or authorised
