@@ -290,33 +290,38 @@ When `ha.controls_enabled` is true, clicking the `VIP` pill on the Home Assistan
 
 The action is offered only when a recorded active owner exists, or when the controller has no owner and a fresh, consistent radio owner or observed HA VIP owner identifies the active side; it is refused when the HA VIP is observed on the other side or the active side is unknown. It only configures and restarts the agent on the active side and never switches hosts, failover, radio ownership or moves the VIP to another host on its own. The add-on's `owner_address` host check still applies. The call is recorded in the control audit log with action `vip`.
 
-#### NPM VIP assertion (host agent)
+#### NPM VIP assertion (host agent or Docker sidecar)
 
-Nginx Proxy Manager is not a Home Assistant add-on, so it cannot use `addons/vip-agent`. The same owner-guarded assertion is available as a native host service:
+Nginx Proxy Manager is not a Home Assistant add-on, so it cannot use `addons/vip-agent`. The same owner-guarded assertion is available as either a native host service or a Docker sidecar, depending on where the NPM network interface actually lives:
 
-- Agent: `scripts/host-vip-agent/vip-agent.sh`, installed to `/opt/ha-vip-agent/vip-agent.sh`.
-- Configuration: `/etc/ha-vip-agent/config.env`.
-- Service definitions: `systemd/host-vip-agent/ha-vip-agent.service` for systemd, `scripts/host-vip-agent/ha-vip-agent.openrc` for OpenRC, and `scripts/host-vip-agent/ha-vip-agent.init` for SysV `/etc/init.d` (Debian/Devuan-style, or chkconfig hosts).
-- Installer: `sudo ./scripts/host-vip-agent/install-vip-agent.sh --address 192.0.2.11/32 --owner-address 192.0.2.21` on the host that should own the NPM VIP (add `--interface` to override the default-route interface, `--init systemd|openrc|sysv` to override init detection, and `--force` to replace an existing configuration).
-- The installer auto-detects systemd, OpenRC (`rc-service`/`rc-update`) or SysV init (`/etc/init.d` with `update-rc.d` or `chkconfig`) and installs the matching service script. No systemd is required inside the NPM guest/container when it uses OpenRC or SysV init. The SysV and OpenRC services start the agent in the background and log to `/var/log/ha-vip-agent.log` (`service`/`/etc/init.d/ha-vip-agent status` or `rc-service ha-vip-agent status`).
-- Requirements on that host: a supported init system, `ip` (`iproute2`) and `arping` (`iputils-arping`).
-
-Install it where the NPM interface actually lives. For an NPM VM or LXC, run the installer inside that guest/container and make sure it has `CAP_NET_ADMIN` and `CAP_NET_RAW`. If NPM runs as a Docker container in its own network namespace, either run an equivalent sidecar with `network_mode: host` and those capabilities or assert the VIP on the host interface that publishes NPM's ports; a bridged container's namespace cannot be reached by a host-only address. NPM itself needs no configuration change because it already listens on its published ports; it only needs the VIP/32 address and ARP announcement to be present in the namespace carrying LAN traffic.
+- Agent script: `scripts/host-vip-agent/vip-agent.sh`, installed to `/opt/ha-vip-agent/vip-agent.sh` by the host installer.
+- Native host service (NPM in a VM, LXC or bare-metal host with its own init):
+  - Configuration: `/etc/ha-vip-agent/config.env`.
+  - Service definitions: `systemd/host-vip-agent/ha-vip-agent.service` for systemd, `scripts/host-vip-agent/ha-vip-agent.openrc` for OpenRC, and `scripts/host-vip-agent/ha-vip-agent.init` for SysV `/etc/init.d` (Debian/Devuan-style, or chkconfig hosts).
+  - Installer: `sudo ./scripts/host-vip-agent/install-vip-agent.sh --address 192.0.2.11/32 --owner-address 192.0.2.21` on the host that should own the NPM VIP (add `--interface` to override the default-route interface, `--init systemd|openrc|sysv` to override init detection, and `--force` to replace an existing configuration).
+  - The installer auto-detects systemd, OpenRC (`rc-service`/`rc-update`) or SysV init (`/etc/init.d` with `update-rc.d` or `chkconfig`) and installs the matching service script. The SysV and OpenRC services start the agent in the background and log to `/var/log/ha-vip-agent.log` (`/etc/init.d/ha-vip-agent status` or `rc-service ha-vip-agent status`).
+  - Requirements on that host: a supported init system, `ip` (`iproute2`) and `arping` (`iputils-arping`).
+- Docker sidecar (NPM runs as a Docker container, for example the secondary NPM container on OpenMediaVault):
+  - Image: `scripts/host-vip-agent/Dockerfile` (Alpine with `iproute2` and `iputils-arping`, entrypoint `/vip-agent.sh`).
+  - Installer: `sudo ./scripts/host-vip-agent/install-vip-agent-docker.sh --container NAME --address 192.0.2.11/32 --owner-address 192.0.2.21` (add `--interface`, `--interval`, `--name` or `--force` as needed). It builds `ha-vip-agent:local` and runs a sidecar with `--network container:<NAME>`, `--cap-drop ALL`, only `NET_ADMIN` and `NET_RAW`, `no-new-privileges`, a read-only root filesystem and `--restart unless-stopped`. It never uses privileged mode, host networking or Docker socket access.
+  - Compose alternative: `scripts/host-vip-agent/docker-compose.example.yml` adds the same sidecar to NPM's Compose project with `network_mode: "service:<NPM_SERVICE>"`. This is preferable on OMV because recreating the NPM container requires recreating any sidecar sharing its namespace; Compose creates and recreates both together.
+  - The sidecar shares NPM's network namespace, so it adds the VIP to the interface NPM actually uses. This is required when NPM has its own LAN address via a macvlan or ipvlan Docker network, and it also works for host-networked containers.
+  - A container on ordinary Docker bridge networking with published ports is different: the VIP should be asserted on the Docker host interface with the native host installer, because Docker's published ports accept traffic on any host address. A sidecar inside the container's bridge namespace cannot add a LAN VIP to the host side of the bridge.
+  - Sidecars sharing another container's network namespace must be created while the target container is running. The Docker installer refuses to start a stopped target. If a standby NPM container is intentionally stopped, add the sidecar to its Compose stack (or create both when the standby is started), configured with the primary's `owner_address` so it will not assert the VIP until a planned move.
 
 Install the agent on **both** NPM hosts so the standby is provisioned before a move:
 
-- Active primary NPM: `--address 192.0.2.11/32 --owner-address 192.0.2.21`.
-- Standby secondary NPM while the primary is intended owner: the same command with `--owner-address 192.0.2.21`, **not** the secondary's own address. The secondary does not have `192.0.2.21`, so it logs `Not asserting ...` and removes any stray VIP if present.
-- Do not configure the standby with its own address while the primary is active: both hosts would satisfy the owner check and assert the same VIP.
-- To move the VIP after fencing the primary, run the installer on the secondary with `--owner-address 192.0.2.31 --force`. Before the old primary is returned to service, keep it fenced or update its `owner_address` to the new owner so it cannot re-assert the VIP on boot.
+- Primary NPM host: use its own address as `owner_address` (for example `192.0.2.21`).
+- Secondary/standby NPM while the primary is intended owner: use the **primary's** address as `owner_address`, not the secondary's own address. The secondary does not have the primary's address, so it logs `Not asserting ...` and removes any stray VIP if present. Do not configure the standby with its own address while the primary is active: both hosts would satisfy the owner check and assert the same VIP.
+- To move the VIP after fencing the primary, update the secondary agent to its own address (native installer with `--force`, or Docker sidecar/Compose recreated with the secondary's own `owner_address`, for example `192.0.2.31`). Before the old primary is returned to service, keep it fenced or update its `owner_address` to the new owner so it cannot re-assert the VIP on boot.
 
-The host agent has the same safety rules as the HA add-on:
+The agent has the same safety rules as the HA add-on:
 
-- `owner_address` is the intended owner host's own address, never the VIP. The agent asserts the VIP only while that address is configured on the host. On a standby provisioned with the primary's address, the check intentionally fails.
-- If the host does not have `owner_address`, it refuses to add the VIP and removes it from any interface where it is already present. Cloning or promoting the wrong host therefore cannot keep the VIP.
+- `owner_address` is the intended owner's own address (host or NPM container), never the VIP. The agent asserts the VIP only while that address is configured in its network namespace. On a standby provisioned with the primary's address, the check intentionally fails.
+- If the namespace does not have `owner_address`, it refuses to add the VIP and removes it from any interface where it is already present. Cloning or promoting the wrong host therefore cannot keep the VIP.
 - It runs `ip addr add` only when the address is absent, never `ip addr replace` or `ip addr flush`, and checks every 60 seconds by default.
 - After adding the VIP, or on startup when it is already present on the rightful host, it sends gratuitous ARP with `arping -c 3 -A -I <interface> <vip>` (falling back to `-U`).
-- Stopping the agent alone does not remove the VIP. Moving the VIP remains manual: fence the old NPM host, then install or restart the agent on the target with `owner_address` set to the target host's address. On a SysV/OpenRC host, stop/start it with the installed init script (`/etc/init.d/ha-vip-agent stop|start` or `rc-service ha-vip-agent stop|start`); stopping only stops the agent and leaves the VIP until the host is fenced.
+- Stopping the agent alone does not remove the VIP. Moving the VIP remains manual: fence the old NPM host, then reconfigure/restart the agent on the target with `owner_address` set to the target's own address. On a SysV/OpenRC host, use the installed init script; for the Docker sidecar, recreate it with `--force` or `docker compose up -d` after changing the environment.
 - The dashboard continues to observe NPM VIP ownership through local ARP only and offers no re-assert control for NPM.
 
 The `services` list is required and must be non-empty. There is no built-in fallback: a configuration without services is rejected rather than silently monitoring less than intended.

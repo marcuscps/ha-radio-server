@@ -13,6 +13,13 @@ HOST_INSTALLER = ROOT / "scripts/host-vip-agent/install-vip-agent.sh"
 HOST_UNIT = ROOT / "systemd/host-vip-agent/ha-vip-agent.service"
 HOST_SYSV = ROOT / "scripts/host-vip-agent/ha-vip-agent.init"
 HOST_OPENRC = ROOT / "scripts/host-vip-agent/ha-vip-agent.openrc"
+HOST_DOCKERFILE = ROOT / "scripts/host-vip-agent/Dockerfile"
+HOST_DOCKER_INSTALLER = (
+    ROOT / "scripts/host-vip-agent/install-vip-agent-docker.sh"
+)
+HOST_DOCKER_COMPOSE = (
+    ROOT / "scripts/host-vip-agent/docker-compose.example.yml"
+)
 
 
 class VipAgentAddonTests(unittest.TestCase):
@@ -120,6 +127,64 @@ class HostVipAgentTests(unittest.TestCase):
         self.assertTrue(HOST_INSTALLER.stat().st_mode & 0o111)
         self.assertTrue(HOST_SYSV.stat().st_mode & 0o111)
         self.assertTrue(HOST_OPENRC.stat().st_mode & 0o111)
+
+    def test_host_docker_agent_files_exist_and_are_executable(self):
+        self.assertTrue(HOST_DOCKERFILE.is_file())
+        self.assertTrue(HOST_DOCKER_INSTALLER.is_file())
+        self.assertTrue(HOST_DOCKER_COMPOSE.is_file())
+        self.assertTrue(HOST_DOCKER_INSTALLER.stat().st_mode & 0o111)
+
+    def test_docker_sidecar_shares_the_npm_network_namespace_safely(self):
+        installer = HOST_DOCKER_INSTALLER.read_text()
+        self.assertIn("--network \"container:$CONTAINER\"", installer)
+        self.assertIn("--cap-drop ALL", installer)
+        self.assertIn("--cap-add NET_ADMIN", installer)
+        self.assertIn("--cap-add NET_RAW", installer)
+        self.assertIn("--security-opt no-new-privileges", installer)
+        self.assertIn("--read-only", installer)
+        self.assertIn("--restart unless-stopped", installer)
+        self.assertIn("VIP_OWNER_ADDRESS=$OWNER_ADDRESS", installer)
+        self.assertIn("docker build -t ha-vip-agent:local", installer)
+        self.assertNotIn("--privileged", installer)
+        self.assertNotIn("--network host", installer)
+        # A stopped target must not be started automatically.
+        self.assertIn("cannot be", installer)
+        self.assertNotIn("docker start", installer)
+
+    def test_docker_sidecar_image_has_iproute2_and_arping(self):
+        dockerfile = HOST_DOCKERFILE.read_text()
+        self.assertIn("FROM alpine:", dockerfile)
+        self.assertIn("iproute2", dockerfile)
+        self.assertIn("iputils-arping", dockerfile)
+        self.assertIn("COPY vip-agent.sh /vip-agent.sh", dockerfile)
+        self.assertIn("chmod 0755 /vip-agent.sh", dockerfile)
+        self.assertIn('ENTRYPOINT ["/vip-agent.sh"]', dockerfile)
+
+    def test_docker_sidecar_compose_example_uses_service_network_mode(self):
+        compose = HOST_DOCKER_COMPOSE.read_text()
+        self.assertIn('network_mode: "service:nginx-proxy-manager"', compose)
+        self.assertIn("cap_drop:", compose)
+        self.assertIn("- ALL", compose)
+        self.assertIn("- NET_ADMIN", compose)
+        self.assertIn("- NET_RAW", compose)
+        self.assertIn("no-new-privileges:true", compose)
+        self.assertIn("read_only: true", compose)
+        self.assertIn("VIP_ADDRESS:", compose)
+        self.assertIn("VIP_OWNER_ADDRESS:", compose)
+
+    def test_host_shell_scripts_pass_syntax_check(self):
+        for script in (
+            HOST_AGENT,
+            HOST_INSTALLER,
+            HOST_DOCKER_INSTALLER,
+            HOST_SYSV,
+            HOST_OPENRC,
+        ):
+            result = subprocess.run(
+                ["/bin/sh", "-n", str(script)],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_host_installer_supports_non_systemd_init(self):
         installer = HOST_INSTALLER.read_text()

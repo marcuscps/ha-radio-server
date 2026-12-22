@@ -27,7 +27,7 @@ See [STATUS.md](STATUS.md) for the verified state and outstanding work.
 | `scripts/ha-ha/dashboard/` | Static dashboard assets (HTML, CSS, ES modules) |
 | `scripts/radio-server/` | Radio ownership and recovery scripts |
 | `scripts/agent/` | Read-only host probe agent for Proxmox and the NAS |
-| `scripts/host-vip-agent/` | Owner-guarded native host VIP agent for the NPM hosts (systemd, OpenRC or SysV init) |
+| `scripts/host-vip-agent/` | Owner-guarded VIP agent for the NPM hosts (native service for systemd/OpenRC/SysV init, or Docker sidecar) |
 | `scripts/config/` | Configuration generator |
 | `install.sh` | Build from `DEFS.json` and install on the radio server |
 | `repository.yaml` | Home Assistant add-on repository metadata for `addons/vip-agent` |
@@ -59,14 +59,26 @@ The generated HA monitor configuration contains a `services` list. A service may
 
 The `agent` probe queries a read-only agent on Proxmox or the NAS. Install it on those hosts with `scripts/agent/install-agent.sh --config FILE`, using `config/agent/proxmox.example.json` or `config/agent/nas.example.json` as a starting point. Restrict the agent port to the Pi's address with the host firewall. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the agent's target types and security model.
 
-The NPM VIP can be kept asserted across reboots by a native host-level systemd agent with the same owner-address guard as the HA VIP add-on. On the active NPM host, run:
+The NPM VIP can be kept asserted across reboots with the same owner-address guard as the HA VIP add-on. Choose the form that matches where the NPM interface lives:
 
-```sh
-sudo ./scripts/host-vip-agent/install-vip-agent.sh \
-  --address 192.0.2.11/32 --owner-address 192.0.2.21
-```
+- **Native host service** (NPM in a VM, LXC or bare-metal host with systemd, OpenRC or SysV init):
 
-`owner-address` is the intended owner host's own address, not the VIP. The agent adds the VIP only when it is missing, sends gratuitous ARP, and removes the VIP if the configured owner address is not present on the host. Install it on both NPM hosts: configure the standby with the primary's address while the primary is intended owner, so it will not assert the VIP. Moving the VIP is manual: fence the old NPM host, reinstall/restart on the new owner with its own address, and keep the old host fenced or reconfigure its owner address before it returns. The installer detects systemd, OpenRC or SysV init (`--init` overrides detection), so it also works on the secondary NPM if it uses `/etc/init.d` instead of systemd. The host needs `iproute2` and `iputils-arping`. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for placement and dual-host details, including Docker networking.
+  ```sh
+  sudo ./scripts/host-vip-agent/install-vip-agent.sh \
+    --address 192.0.2.11/32 --owner-address 192.0.2.21
+  ```
+
+- **Docker sidecar** (NPM runs as a Docker container, such as the secondary NPM container on OpenMediaVault):
+
+  ```sh
+  sudo ./scripts/host-vip-agent/install-vip-agent-docker.sh \
+    --container nginx-proxy-manager \
+    --address 192.0.2.11/32 --owner-address 192.0.2.21
+  ```
+
+  The sidecar shares the NPM container's network namespace and has only `NET_ADMIN` and `NET_RAW`. Add it to NPM's Compose project using `scripts/host-vip-agent/docker-compose.example.yml` (`network_mode: "service:<npm-service>"`) so the sidecar is recreated whenever the NPM container is. The standalone Docker installer cannot attach a sidecar while the target container is stopped; for the intentionally stopped secondary NPM, add the sidecar to its Compose stack with the primary's `owner_address` while the primary owns the VIP.
+
+`owner-address` is the intended owner host's/container's own address, not the VIP. The agent adds the VIP only when it is missing, sends gratuitous ARP, and removes the VIP if `owner_address` is not present in its network namespace. Install it on both NPM hosts: configure the standby with the primary's address while the primary is intended owner, so it will not assert the VIP. Moving the VIP is manual: fence the old NPM host, reconfigure the new owner with its own address, and keep the old host fenced or reconfigure its owner address before it returns. Native requirements are `iproute2` and `iputils-arping`; the Docker image includes them. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for deployment details, including the macvlan versus bridge distinction and the Compose alternative.
 
 The dashboard is read-only by default. Setting `ha.controls_enabled` to `true` turns the Zigbee2MQTT and OTBR pills on the active HA side into confirmed start/stop controls. The control token must belong to a Home Assistant admin user, and every action is audited. This does not enable host switching, failover, or radio ownership changes.
 

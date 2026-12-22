@@ -1,8 +1,9 @@
 #!/bin/sh
 set -eu
 
-# Keep the NPM (or other non-HA) virtual IP present on the host that should
-# own it. This is the native-systemd counterpart of addons/vip-agent.
+# Keep the NPM (or other non-HA) virtual IP present on the host or container
+# namespace that should own it. This is the host/sidecar counterpart of
+# addons/vip-agent.
 #
 # The VIP is an ordinary secondary address on the interface of the default
 # route. It is deliberately not removed when this service stops: stopping the

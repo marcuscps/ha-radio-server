@@ -1,0 +1,37 @@
+# Example Compose sidecar for Nginx Proxy Manager running as a Docker
+# container on OpenMediaVault (or any Docker host without systemd in the NPM
+# guest). Merge this file into the Compose project that defines NPM:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.vip-agent.yml up -d
+#
+# Replace the NPM service name in network_mode and depends_on with the service
+# name used in your Compose file. network_mode: "service:<name>" makes the
+# sidecar share NPM's network namespace; sharing a namespace is required when
+# NPM has its own LAN address on a macvlan/ipvlan network.
+#
+# Build the image once with:
+#   docker build -t ha-vip-agent:local /path/to/ha-radio-server/scripts/host-vip-agent
+services:
+  npm-vip-agent:
+    image: ha-vip-agent:local
+    network_mode: "service:nginx-proxy-manager"
+    depends_on:
+      - nginx-proxy-manager
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      VIP_ADDRESS: "192.0.2.11/32"
+      # Standby while the primary owns the VIP: use the PRIMARY's address, not
+      # the secondary's. After fencing the primary, change this to the
+      # secondary's own address (192.0.2.31) and recreate the sidecar.
+      VIP_OWNER_ADDRESS: "192.0.2.21"
+      # Optional: pin the interface if the NPM container has no default route.
+      VIP_INTERFACE: ""
+      VIP_CHECK_INTERVAL: "60"
